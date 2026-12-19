@@ -1,7 +1,8 @@
 """Receive check per author: one signature on the batch head, then sha256 links back to the cached head.
 
 Only authenticated entries count toward a fork; caps (5,000 bodies, 200 new per author per day after the first day,
-40 network entries) and the revocation rule by seq are applied here. Lessons are screened again; failing ones are stored hidden.
+40 network entries) and the revocation rule by seq are applied here. Lessons are screened again; failing ones are
+stored hidden.
 """
 import time
 
