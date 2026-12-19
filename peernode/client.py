@@ -8,7 +8,6 @@ from contextlib import closing
 import ipaddress
 import json
 import socket
-import ssl
 import threading
 import time
 
@@ -123,7 +122,7 @@ def ask(node, screen=None, mine=None, deadline_seconds=DEADLINE):
     def run(index):
         try:
             results[index] = talk(node, context, targets[index], deadline, revoked)
-        except (OSError, TimeoutError, ssl.SSLError, PeerError, ValueError):
+        except Exception:   # Any failure of one peer leaves only that peer offline.
             results[index] = None
 
     threads = [threading.Thread(target=run, args=(index,), daemon=True) for index in range(len(targets))]
@@ -141,7 +140,11 @@ def ask(node, screen=None, mine=None, deadline_seconds=DEADLINE):
                     with store.transaction(db):
                         store.record_peer(db, target[2], ok=False)
                 continue
-            summary['stored'] += absorb(node, db, outcome, screen)
+            try:
+                summary['stored'] += absorb(node, db, outcome, screen)
+            except Exception:   # One bad answer is that peer's failure; the other answers are still applied.
+                summary['offline'].append(label)
+                continue
             summary['contacted'].append(outcome[0])
     return summary
 

@@ -10,7 +10,6 @@ import ipaddress
 import json
 import os
 import socket
-import ssl
 import threading
 import time
 
@@ -146,7 +145,7 @@ class Server:
         accepted = False
         try:
             accepted = self.exchange(sock, accepted_at + self.deadline)
-        except (OSError, TimeoutError, ssl.SSLError, ValueError, PeerError, store.sqlite3.Error):
+        except Exception:   # Whatever one connection sends, the slot is freed and serve keeps running.
             accepted = False
         finally:
             try:

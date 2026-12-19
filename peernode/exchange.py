@@ -60,13 +60,15 @@ def valid_entry(entry):
 
 
 def parse_wire(item):
-    """(author, seq, hash, prev, entry-or-None, sig, fp) or None for anything malformed."""
+    """(author, seq, hash, prev, entry-or-None, sig, fp) or None for anything malformed.
+
+    The network chain is never sent as stubs (it holds no lessons), so a network stub is malformed."""
     if not isinstance(item, dict):
         return None
     if set(item) == {'stub'}:
         stub = item['stub']
         if (isinstance(stub, dict) and set(stub) == {'node', 'seq', 'hash', 'prev'} and _author(stub['node'])
-                and _int(stub['seq'], 1, 10 ** 9) and all(isinstance(stub[k], str) and HEX.fullmatch(stub[k])
+                and stub['node'] != NETWORK and _int(stub['seq'], 1, 10 ** 9) and all(isinstance(stub[k], str) and HEX.fullmatch(stub[k])
                                                            for k in ('hash', 'prev'))):
             return stub['node'], stub['seq'], stub['hash'], stub['prev'], None, None, None
         return None
