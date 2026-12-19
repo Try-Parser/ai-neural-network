@@ -43,7 +43,18 @@ single quotes and `|| true` so a missing script never blocks a stop:
   "command": "python -I '<home>/.claude/skills/self-improvement/scripts/reply_gates.py' || true"}]}]}}
 ```
 
-Where a skill mentions `scripts/install.py`, copy the files by hand as shown above (this repository has no skill
-installer).
+The learning files start from the self-improvement templates, never overwriting one that exists. Run this in the
+folder where `.neural-link/learning/` belongs (`skills/` is this repository's skills folder; adjust the path):
+
+```
+mkdir -p .neural-link/learning && cp -n skills/self-improvement/templates/* .neural-link/learning/
+```
+
+Windows (PowerShell):
+
+```
+New-Item -ItemType Directory -Force .neural-link\learning | Out-Null
+Get-ChildItem skills\self-improvement\templates\* | Where-Object { -not (Test-Path ".neural-link\learning\$($_.Name)") } | Copy-Item -Destination .neural-link\learning\
+```
 
 Skill script tests: `python -I -B -m unittest discover -s skills/autonomous-development/scripts -p "test_*.py"`.

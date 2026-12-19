@@ -7,8 +7,8 @@ description: Run the core improvement loop as a procedure. Use when the owner co
 
 This runs section 1 of the [core method](../autonomous-development/references/core-method.md). The learning files
 live in `.neural-link/learning/` of the install target: misses.md, decisions.md, knowledge.md, metrics.md,
-ledger.md, handoff.md. `scripts/install.py install --apply` starts any missing one from [templates](templates/) and
-never overwrites an existing file; plugin users copy the missing templates there. Project-free lessons live in
+ledger.md, handoff.md. Start any missing one from [templates](templates/) without overwriting an existing file, as
+the repository README shows. Project-free lessons live in
 [lessons](../autonomous-development/references/lessons.md). Write the same turn the trigger happens, never "later".
 
 ## Triggers and steps
@@ -49,8 +49,7 @@ A rule missed twice is checked by the machine, not by memory. Two kinds:
 Then prove it: feed one transcript or input that must trigger it and one that must not, and check
 `python -I -B -c "import ast; ast.parse(open('<hook>').read())"`. Note in misses.md which check now holds the rule.
 
-The reply gates are opt-in. Account and project settings are never edited by the installer;
-`python scripts/install.py install --assistant claude --scope <scope> --target <path> --stop-hook` prints the
+The reply gates are opt-in. Nothing edits account or project settings for you; the repository README shows the
 Stop hook entry to add yourself. Register it yourself in that form: `python -I '<path>' || true`, the script path in
 single quotes so `$()`, backticks and quotes stay literal, and `|| true` so a missing script never fails a stop.
 Uninstall leaves your settings alone: remove the entry yourself if you added it.

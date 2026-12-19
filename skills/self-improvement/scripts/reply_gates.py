@@ -6,7 +6,7 @@ recommends new machinery, quotes a duration, or calls something stable without p
 chain passes, so it never loops. Any error passes silently so a broken hook never blocks work.
 
 Register it yourself as a Stop hook command: python -I '<installed-skill>/scripts/reply_gates.py' || true
-(`scripts/install.py install --assistant claude ... --stop-hook` prints the entry with the path quoted for you).
+(the repository README shows the full entry).
 """
 import json
 import os

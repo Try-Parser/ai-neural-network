@@ -2,9 +2,9 @@
 
 Project-free. Read it at the start of every session. Everything specific to a project, a tool, a company or a person
 belongs in the machine's own learning files, never here. The learning folder is `.neural-link/learning/` in the
-project or home directory where the department is installed; `scripts/install.py` starts it from the
-[self-improvement templates](../../self-improvement/templates/) and never overwrites a file that already exists.
-Plugin users copy those templates there themselves when the files are missing.
+project or home directory where the department is installed; start it from the
+[self-improvement templates](../../self-improvement/templates/) as the repository README shows, never overwriting a
+file that already exists.
 
 General development lessons live in [lessons](lessons.md): read them before building, self-check against them before
 handing back.
@@ -64,5 +64,5 @@ The [self-improvement](../../self-improvement/SKILL.md) skill runs this loop ste
 - Outward actions (messages, tickets, deploys, deletions) are checked against the rules before they are sent.
 
 The optional reply-gate Stop hook (`skills/self-improvement/scripts/reply_gates.py`) checks the question, fact,
-over-engineering, no-schedule and stable-claim gates on each reply; `scripts/install.py --stop-hook` prints how to
-register it.
+over-engineering, no-schedule and stable-claim gates on each reply; the repository README shows how to register
+it.
