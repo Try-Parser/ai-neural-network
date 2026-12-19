@@ -39,8 +39,14 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(fixture.deliver(alice, bob), 150)
         for number in range(51):
             fixture.lesson(alice, 'Second bulk lesson %d.' % number)
+        self.assertEqual(fixture.deliver(alice, bob), 51)   # First sync: everything held arrived today.
+        with closing(bob.open()) as db, store.transaction(db):
+            db.execute("UPDATE authors SET day='2000-01-01' WHERE author='alice'")   # The first sync was another day.
+        for number in range(201):
+            fixture.lesson(alice, 'Later bulk lesson %d.' % number)
+        self.assertEqual(fixture.deliver(alice, bob), 200)
         self.assertEqual(fixture.deliver(alice, bob), 0)
-        self.assertEqual(len(fixture.rows(bob, 'alice')), 150)
+        self.assertEqual(len(fixture.rows(bob, 'alice')), 401)
         with closing(bob.open()) as db:
             self.assertEqual(db.execute("SELECT state FROM authors WHERE author='alice'").fetchone()[0], 'flooding')
 

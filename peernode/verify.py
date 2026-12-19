@@ -1,7 +1,7 @@
 """Receive check per author: one signature on the batch head, then sha256 links back to the cached head.
 
-Only authenticated entries count toward a fork; caps (5,000 bodies, 200 new per author per day, 40 network entries)
-and the revocation rule by seq are applied here. Lessons are screened again; failing ones are stored hidden.
+Only authenticated entries count toward a fork; caps (5,000 bodies, 200 new per author per day after the first day,
+40 network entries) and the revocation rule by seq are applied here. Lessons are screened again; failing ones are stored hidden.
 """
 import time
 
@@ -108,7 +108,7 @@ def accept_batch(app, author, items, certs):
         if author == NETWORK:
             if top + len(fresh) > MAX_NETWORK:
                 return 0
-        elif store.new_today(db, author, now) + len(fresh) > store.DAILY_NEW:
+        elif store.new_today(db, author, now) + len(fresh) > store.daily_limit(db, author, now):
             store.set_state(db, author, 'flooding')
             return 0
         for item in fresh:

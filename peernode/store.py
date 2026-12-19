@@ -148,6 +148,14 @@ def new_today(db, author, now):
     return row['today'] if row['day'] == day(now) else 0
 
 
+def daily_limit(db, author, now):
+    """New entries allowed from one author today: MAX_BODIES while everything held from it arrived today (the first
+    sync), else DAILY_NEW."""
+    row = author_row(db, author)
+    today = row['today'] if row['day'] == day(now) else 0
+    return MAX_BODIES if row['total'] == today else DAILY_NEW
+
+
 def set_state(db, author, state):
     author_row(db, author)
     db.execute('UPDATE authors SET state=? WHERE author=?', (state, author))
