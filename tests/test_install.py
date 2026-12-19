@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -119,6 +120,63 @@ class InstallTests(unittest.TestCase):
                 self.run_install(running=True)
         self.assertEqual(self.events, ['stop', 'start'])
         self.assertFalse(self.target.exists())
+
+    def old_app(self):
+        self.run_install()
+        (self.target / 'peernode' / 'old_marker.txt').write_text('old', encoding='utf-8')
+        self.events.clear()
+
+    def assert_restarted_with_the_old_app(self, folder=None):
+        self.assertEqual(self.events, ['stop', 'start'])
+        self.assertTrue(((folder or self.target) / 'peernode' / 'old_marker.txt').is_file())
+
+    def test_a_failed_delete_of_the_old_folder_restarts_the_service(self):
+        self.old_app()
+        real = install.safe_delete
+
+        def refuse_old(path, marker):
+            if Path(path).name == 'app.old':
+                raise PeerError('refused')
+            return real(path, marker)
+
+        with patch.object(install, 'safe_delete', side_effect=refuse_old), self.assertRaises(PeerError):
+            self.run_install(running=True)
+        self.assert_restarted_with_the_old_app(self.target.with_name('app.old'))
+        self.assertTrue((self.target / install.APP_MARKER).is_file())
+
+    def test_a_leftover_new_folder_without_its_marker_restarts_the_service(self):
+        self.old_app()
+        (self.target.with_name('app.new') / 'peernode').mkdir(parents=True)
+        with self.assertRaises(PeerError):
+            self.run_install(running=True)
+        self.assert_restarted_with_the_old_app()
+
+    def test_a_copy_failing_halfway_restarts_the_service(self):
+        self.old_app()
+        real = install.copy_tree
+
+        def half(source, target):
+            real(source, target)
+            (target / 'docs' / 'README.md').unlink()
+            raise shutil.Error([('docs/README.md', str(target / 'docs'), 'disk full')])
+
+        with patch.object(install, 'copy_tree', side_effect=half), self.assertRaises(PeerError):
+            self.run_install(running=True)
+        self.assert_restarted_with_the_old_app()
+        self.assertFalse(self.target.with_name('app.new').exists())
+
+    def test_a_failed_final_rename_restarts_the_service(self):
+        self.old_app()
+        real = os.replace
+
+        def replace(source, target):
+            if Path(source).name == 'app.new':
+                raise PermissionError('in use')
+            return real(source, target)
+
+        with patch.object(install.os, 'replace', side_effect=replace), self.assertRaises(PeerError):
+            self.run_install(running=True)
+        self.assert_restarted_with_the_old_app()
 
     def test_an_existing_folder_without_the_marker_is_refused(self):
         self.target.mkdir(parents=True)

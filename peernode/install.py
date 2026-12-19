@@ -63,34 +63,32 @@ def install(source, data_folder, target=None, service=None, finder=find_openssl,
     was_running = service.running()
     if was_running:
         service.stop()
-    if lock.is_held(Path(data_folder) / 'serve.lock'):
-        if was_running:
-            service.start()
-        raise PeerError('serve is running by hand (lock in %s); stop it first. Nothing was copied.' % data_folder)
-    fresh, old = target.with_name(target.name + '.new'), target.with_name(target.name + '.old')
-    for leftover in (fresh, old):
-        if leftover.exists():
-            safe_delete(leftover, APP_MARKER)
-    try:
-        copy_tree(source, fresh)
-        if target.exists():
-            os.replace(target, old)
+    try:   # Every way out restarts a service that was running before.
+        if lock.is_held(Path(data_folder) / 'serve.lock'):
+            raise PeerError('serve is running by hand (lock in %s); stop it first. Nothing was copied.' % data_folder)
+        fresh, old = target.with_name(target.name + '.new'), target.with_name(target.name + '.old')
+        for leftover in (fresh, old):
+            if leftover.exists():
+                safe_delete(leftover, APP_MARKER)
         try:
-            os.replace(fresh, target)
-        except OSError:
-            if old.exists():
-                os.replace(old, target)
-            raise
-    except OSError as error:
-        if fresh.exists() and not is_link(fresh):
-            shutil.rmtree(fresh, ignore_errors=True)
+            copy_tree(source, fresh)
+            if target.exists():
+                os.replace(target, old)
+            try:
+                os.replace(fresh, target)
+            except OSError:
+                if old.exists():
+                    os.replace(old, target)
+                raise
+        except OSError as error:
+            if fresh.exists() and not is_link(fresh):
+                shutil.rmtree(fresh, ignore_errors=True)
+            raise PeerError('Install failed (%s); the old app folder is unchanged.' % type(error).__name__) from None
+        if old.exists():
+            safe_delete(old, APP_MARKER)
+    finally:
         if was_running:
             service.start()
-        raise PeerError('Install failed (%s); the old app folder is unchanged.' % type(error).__name__) from None
-    if old.exists():
-        safe_delete(old, APP_MARKER)
-    if was_running:
-        service.start()
     out('Installed into %s\nPython: %s\nOpenSSL: %s\n\nNext:\n  "%s" -I -B "%s" init --name <member-name>\n'
         'Restart open MCP sessions to load the new code.\nRemove: "%s" -I -B "%s" remove'
         % (target, sys.executable, openssl, sys.executable, target / APP_MARKER, sys.executable, target / APP_MARKER))
