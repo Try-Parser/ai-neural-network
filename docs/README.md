@@ -168,4 +168,6 @@ release zip is not code-signed (check the owner's sha256). The member key has no
 known shapes only: a secret with no known shape that is not in your terms file is caught only by your own review.
 Four-part version strings read as IP addresses and long mixed identifiers as random runs; rewrite such lessons.
 The Windows logon task and macOS agent run `serve` only while you are logged in. A machine removed while offline
-leaves its address entry live until the owner revokes it.
+leaves its address entry live until the owner revokes it. The `review` terminal check is met by any program of
+your user that holds a pseudo-terminal (an assistant with shell access counts as you there), and such a program can
+also edit the learning file directly: the check keeps a model's tool call from deciding, not your own programs.
