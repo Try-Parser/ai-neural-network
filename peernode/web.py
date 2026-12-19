@@ -93,7 +93,7 @@ def serve(folder, port, out=print):
     server = Server(folder, port)
     out('Status page: http://127.0.0.1:%d/  (Ctrl+C stops it)' % server.port, flush=True)
     try:
-        server.serve_forever()
+        server.serve_forever(poll_interval=5)   # The stdlib loop wakes every 5 s to see a stop request.
     except KeyboardInterrupt:
         pass
     finally:

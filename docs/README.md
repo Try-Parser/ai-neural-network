@@ -157,7 +157,7 @@ chains still verify; `review` shows why, never the text.
 
 ## Resource budget
 
-No timers: `serve` blocks in accept, `mcp` on stdin, `status --web` in accept.
+No timers: `serve` blocks in accept, `mcp` on stdin; `status --web` wakes every 5 s to check for a stop request.
 Network only on a tool call or an incoming exchange; at most 4 OpenSSL calls at once; per author at most 5,000 kept
 bodies and 200 new entries a day after its first sync; at most 20 members; store about 120 MB at most.
 
