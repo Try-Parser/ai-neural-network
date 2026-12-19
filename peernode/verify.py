@@ -34,20 +34,33 @@ def known_key(app, author, fp, certs):
 
 
 def _fork_or_new(app, author, items):
-    """(fresh items, forked) against the cached head; a gap above the head yields nothing."""
+    """(fresh items, common, refused, top) against the cached head; a gap above the head yields nothing.
+
+    Only a full entry linked to the signed head through full entries is fork evidence: a stub's prev is not covered
+    by any signature, so a stub (or anything below one) that disagrees with the cache refuses the batch instead.
+    common is the last seq both histories share when a fork is shown, else None."""
     top, top_hash = store.head(app.db, author)
-    fresh, forked = [], False
-    for item in items:
+    last_stub = max((index for index, item in enumerate(items) if item[4] is None), default=-1)
+    fresh, common, refused = [], None, False
+    for index, item in enumerate(items):
         if item[1] <= top:
             row = app.db.execute('SELECT hash FROM entries WHERE author=? AND seq=?', (author, item[1])).fetchone()
-            forked = forked or (row is not None and row['hash'] != item[2])
+            if row is not None and row['hash'] != item[2]:
+                if index > last_stub:
+                    common = item[1] - 1 if common is None else min(common, item[1] - 1)
+                else:
+                    refused = True
         else:
-            fresh.append(item)
-    if fresh and fresh[0][1] == top + 1 and fresh[0][3] != top_hash:
-        forked = True
+            fresh.append((index, item))
+    if fresh and fresh[0][1][1] == top + 1 and fresh[0][1][3] != top_hash:
+        if fresh[0][0] > last_stub:
+            common = top - 1 if common is None else min(common, top - 1)
+        else:
+            refused = True
+    fresh = [item for _, item in fresh]
     if fresh and fresh[0][1] != top + 1:
         fresh = []
-    return fresh, forked, top
+    return fresh, common, refused, top
 
 
 def _screened(app, entry):
@@ -72,8 +85,9 @@ def accept_batch(app, author, items, certs):
             return 0
     db, now = app.db, app.clock()
     with store.transaction(db):
-        fresh, forked, top = _fork_or_new(app, author, items)
-        if not fresh and not forked:
+        fresh, common, refused, top = _fork_or_new(app, author, items)
+        forked = common is not None
+        if refused or (not fresh and not forked):
             return 0
         head = items[-1]
         if head[4] is None or head[5] is None:
@@ -89,7 +103,7 @@ def accept_batch(app, author, items, certs):
         if not app.tool.verify(key, canonical(head[4]), head[5]):
             return 0
         if forked:
-            store.set_state(db, author, 'forked')
+            store.mark_forked(db, author, common)
             return 0
         if author == NETWORK:
             if top + len(fresh) > MAX_NETWORK:

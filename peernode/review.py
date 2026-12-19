@@ -79,10 +79,9 @@ def review(node, screen, read=input, write=print, terminal=None):
             done['used' if choice == 'u' else 'skipped'] += 1
         for row in db.execute("SELECT author FROM authors WHERE state='forked'").fetchall():
             write('\n%s shows two different histories (a fork).' % row['author'])
-            if read('Reset its cached entries and fetch again? [y/N]: ').strip().lower() == 'y':
+            if read('Drop its cached entries above the last common one and fetch again? [y/N]: ').strip().lower() == 'y':
                 with store.transaction(db):
-                    db.execute('DELETE FROM entries WHERE author=?', (row['author'],))
-                    db.execute("UPDATE authors SET state='ok' WHERE author=?", (row['author'],))
+                    store.reset_fork(db, row['author'])
                 done['reset'] += 1
     return done
 

@@ -1,16 +1,28 @@
-"""A malicious member or relay: network stubs, one bad answer among many."""
+"""A malicious member or relay: stubs, one bad answer among many, forks shown only by signed history, reset."""
 from contextlib import closing
 import json
+import shutil
 import time
 import unittest
 from unittest.mock import patch
 
 import peer_fixture as fixture
-from peernode import client, exchange, server, store
+from peernode import client, exchange, node as nodes, review, server, store
+from peernode.crypto import cert_fingerprint
 
 
 def answer(entries, certs):
     return json.dumps({'have': {}, 'entries': entries, 'certs': certs}).encode()
+
+
+def state(member, author):
+    with closing(member.open()) as db:
+        row = db.execute('SELECT state, common FROM authors WHERE author=?', (author,)).fetchone()
+    return tuple(row) if row else None
+
+
+def full(row):
+    return {'entry': store.entry_of(row), 'sig': row['sig'], 'fp': row['fp']}
 
 
 class AttackTests(unittest.TestCase):
@@ -69,6 +81,41 @@ class AttackTests(unittest.TestCase):
         escaped.assert_not_called()
         self.assertEqual(client.ask(self.bob, fixture.Screenless())['contacted'], ['alice'])
         self.assertEqual(len(fixture.rows(self.bob, 'alice')), 1)
+
+    def test_a_stub_with_a_forged_prev_refuses_the_batch_and_marks_no_fork(self):
+        for text in ('one lesson here', 'two lesson here', 'three lesson here'):
+            fixture.lesson(self.alice, text)
+        with closing(self.alice.open()) as db:
+            rows = [dict(row) for row in store.rows_between(db, 'alice', 1, 3)]
+            certs = {rows[2]['fp']: store.cert(db, rows[2]['fp'])['pem']}
+        with closing(self.bob.open()) as db:
+            app = self.bob.applier(db, fixture.Screenless())
+            first = exchange.parse_message(answer([full(rows[0])], certs), request=False)
+            self.assertEqual(app.apply_members(app.groups(first['entries']), first['certs']), 1)
+            forged = [{'stub': {'node': 'alice', 'seq': 2, 'hash': rows[1]['hash'], 'prev': 'f' * 64}}, full(rows[2])]
+            message = exchange.parse_message(answer(forged, certs), request=False)
+            self.assertEqual(app.apply_members(app.groups(message['entries']), message['certs']), 0)
+        self.assertEqual(state(self.bob, 'alice'), ('ok', None))
+        self.assertEqual([row['seq'] for row in fixture.rows(self.bob, 'alice')], [1])
+
+    def test_a_signed_second_history_marks_a_fork_and_reset_keeps_the_common_part(self):
+        for text in ('First shared lesson.', 'Second shared lesson.'):
+            fixture.lesson(self.alice, text)
+        shutil.copytree(self.alice.folder, self.net.base / 'thief')
+        thief = nodes.Node(self.net.base / 'thief')
+        fixture.lesson(self.alice, 'Third lesson of the real history.')
+        fixture.lesson(thief, 'Third lesson of the other history.')
+        fixture.lesson(thief, 'Fourth lesson of the other history.')
+        self.assertEqual(fixture.deliver(self.alice, self.bob), 3)
+        self.assertEqual(fixture.deliver(thief, self.bob), 0)
+        self.assertEqual(state(self.bob, 'alice'), ('forked', 2))
+        self.assertEqual(cert_fingerprint(thief.own_pem()), cert_fingerprint(self.alice.own_pem()))
+        answers = lambda prompt: 'y' if 'fetch again' in prompt else 's'
+        done = review.review(self.bob, fixture.Screenless(), read=answers, write=lambda *a: None, terminal=True)
+        self.assertEqual(done['reset'], 1)
+        self.assertEqual([row['seq'] for row in fixture.rows(self.bob, 'alice')], [1, 2])
+        self.assertEqual(state(self.bob, 'alice'), ('ok', None))
+        self.assertEqual(fixture.deliver(self.alice, self.bob), 1)
 
 
 if __name__ == '__main__':

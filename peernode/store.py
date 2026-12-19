@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-FORMAT = 2   # 2 added entries.reason (why the screen hid a lesson).
+FORMAT = 3   # 2 added entries.reason (why the screen hid a lesson); 3 added authors.common (fork point).
 ZERO = '0' * 64
 MAX_BODIES = 5000
 DAILY_NEW = 200
@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS entries(author TEXT NOT NULL, seq INTEGER NOT NULL, h
   kind TEXT NOT NULL, body TEXT, topic TEXT, sig TEXT, fp TEXT, batch_fp TEXT, hidden INTEGER NOT NULL DEFAULT 0,
   received_at REAL NOT NULL, reason TEXT, PRIMARY KEY(author, seq));
 CREATE TABLE IF NOT EXISTS authors(author TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'ok', day TEXT,
-  today INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, last_exchange REAL);
+  today INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, last_exchange REAL, common INTEGER);
 CREATE TABLE IF NOT EXISTS certs(fp TEXT PRIMARY KEY, name TEXT NOT NULL, pem TEXT NOT NULL, pubkey TEXT NOT NULL,
   serial TEXT, not_before TEXT, checked_at REAL);
 CREATE TABLE IF NOT EXISTS revocations(fp TEXT PRIMARY KEY, after_seq INTEGER NOT NULL, applied_at REAL);
@@ -68,6 +68,8 @@ def migrate(db):
     columns = {row[1] for row in db.execute('PRAGMA table_info(entries)')}
     if 'reason' not in columns:   # Format 1 -> 2.
         db.execute('ALTER TABLE entries ADD COLUMN reason TEXT')
+    if 'common' not in {row[1] for row in db.execute('PRAGMA table_info(authors)')}:   # Format 2 -> 3.
+        db.execute('ALTER TABLE authors ADD COLUMN common INTEGER')
     db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('format', ?)", (str(FORMAT),))
 
 
@@ -149,6 +151,20 @@ def new_today(db, author, now):
 def set_state(db, author, state):
     author_row(db, author)
     db.execute('UPDATE authors SET state=? WHERE author=?', (state, author))
+
+
+def mark_forked(db, author, common):
+    """A shown fork; common keeps the lowest last shared seq seen, so a reset drops only entries above it."""
+    author_row(db, author)
+    db.execute("UPDATE authors SET state='forked', common=MIN(COALESCE(common, ?), ?) WHERE author=?",
+               (common, common, author))
+
+
+def reset_fork(db, author):
+    """Drop the cached entries above the last common seq (all of them when it is unknown) and clear the fork."""
+    row = author_row(db, author)
+    db.execute('DELETE FROM entries WHERE author=? AND seq>?', (author, row['common'] or 0))
+    db.execute("UPDATE authors SET state='ok', common=NULL WHERE author=?", (author,))
 
 
 def count_new(db, author, count, now):

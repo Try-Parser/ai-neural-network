@@ -70,11 +70,13 @@ class StoreTests(unittest.TestCase):
         path = alice.folder / nodes.STORE
         with closing(sqlite3.connect(path)) as db:
             db.execute('ALTER TABLE entries DROP COLUMN reason')
+            db.execute('ALTER TABLE authors DROP COLUMN common')
             db.execute("UPDATE meta SET value='1' WHERE key='format'")
             db.commit()
         with closing(alice.open()) as db:
             self.assertIn('reason', {row[1] for row in db.execute('PRAGMA table_info(entries)')})
-            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='format'").fetchone()[0], '2')
+            self.assertIn('common', {row[1] for row in db.execute('PRAGMA table_info(authors)')})
+            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='format'").fetchone()[0], str(store.FORMAT))
             self.assertEqual(db.execute('SELECT COUNT(*) FROM entries').fetchone()[0], 1)
 
     def test_rotation_after_theft_continues_at_own_head_and_drops_the_thief(self):
