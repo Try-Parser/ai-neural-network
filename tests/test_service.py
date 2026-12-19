@@ -45,7 +45,7 @@ class ServiceTests(unittest.TestCase):
         unit = (self.home / '.config/systemd/user/peer-node-serve.service').read_text(encoding='utf-8')
         self.assertEqual(unit, '[Unit]\nDescription=Peer node listener\nAfter=network-online.target\n\n'
                                '[Service]\nExecStart="%s" -I -B "%s" serve\nRestart=on-failure\n'
-                               'RestartPreventExitStatus=78\n\n[Install]\nWantedBy=default.target\n'
+                               'RestartSec=10\nRestartPreventExitStatus=78\n\n[Install]\nWantedBy=default.target\n'
                          % (Path('/opt/py/bin/python3.11'), self.app / 'peernode.py'))
         self.assertTrue(any(line.startswith('To keep it running without a login session: loginctl enable-linger ')
                             for line in lines))

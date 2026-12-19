@@ -76,7 +76,7 @@ class Service:
 
     def unit_text(self):
         return ('[Unit]\nDescription=Peer node listener\nAfter=network-online.target\n\n'
-                '[Service]\nExecStart="%s" -I -B "%s" serve\nRestart=on-failure\nRestartPreventExitStatus=%d\n\n'
+                '[Service]\nExecStart="%s" -I -B "%s" serve\nRestart=on-failure\nRestartSec=10\nRestartPreventExitStatus=%d\n\n'
                 '[Install]\nWantedBy=default.target\n' % (self.python, self.script, EXIT_KEY_MACHINE))
 
     # macOS ----------------------------------------------------------------------------------------------------
