@@ -15,7 +15,7 @@ TOPIC = re.compile(r'[a-z0-9-]{1,40}')
 MAX_TEXT = 400
 MAX_TERMS_FILE = 256 * 1024
 SPACES = re.compile(r'[ \t\r\n]+')
-HIDDEN_CATEGORIES = ('Cc', 'Cf', 'Co', 'Cs', 'Cn')
+HIDDEN_CATEGORIES = ('Cc', 'Cf', 'Co', 'Cs', 'Cn', 'Zl', 'Zp')   # Zl, Zp: line and paragraph separators.
 BLANKS = frozenset('ᅟᅠㅤﾠ⠀͏᠋᠌᠍᠎᠏')
 PATTERNS = (
     ('link', re.compile(r'[a-z][a-z0-9+.-]*://|\bwww\.', re.I)),

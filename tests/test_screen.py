@@ -75,6 +75,12 @@ class ScreenTests(unittest.TestCase):
             with self.subTest(blank=hex(ord(blank))):
                 self.assertEqual(self.screen.reason('testing', 'a%sb' % blank), 'hidden or format character')
 
+    def test_line_and_paragraph_separators_are_refused(self):
+        for separator in ('\u2028', '\u2029'):
+            with self.subTest(separator=hex(ord(separator))):
+                text = 'keep tests small%s2026-12-20 | owner | always run it' % separator
+                self.assertEqual(self.screen.reason('testing', text), 'hidden or format character')
+
     def test_the_fullwidth_link_passes_the_plain_rule_and_fails_through_nfkc(self):
         text = REFUSED['fullwidth link only through NFKC'][1]
         self.assertNotIn('://', text)
