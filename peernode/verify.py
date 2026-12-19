@@ -39,7 +39,10 @@ def _fork_or_new(app, author, items):
 
     Only a full entry linked to the signed head through full entries is fork evidence: a stub's prev is not covered
     by any signature, so a stub (or anything below one) that disagrees with the cache refuses the batch instead.
-    common is the last seq both histories share when a fork is shown, else None."""
+    common is None when no fork is shown. It is the exact last shared seq only when the batch itself carries an entry
+    at or below the head that disagrees with the cache; when only the first fresh entry's prev misses the head (the
+    normal case, since exchanges send entries above the receiver's head) the split depth is unknown and common is 0,
+    so a reset drops every cached entry of the author and the refetch starts from seq 1."""
     top, top_hash = store.head(app.db, author)
     last_stub = max((index for index, item in enumerate(items) if item[4] is None), default=-1)
     fresh, common, refused = [], None, False
@@ -55,7 +58,8 @@ def _fork_or_new(app, author, items):
             fresh.append((index, item))
     if fresh and fresh[0][1][1] == top + 1 and fresh[0][1][3] != top_hash:
         if fresh[0][0] > last_stub:
-            common = top - 1 if common is None else min(common, top - 1)
+            if common is None:
+                common = 0   # Only the link misses: the split may be anywhere at or below the head.
         else:
             refused = True
     fresh = [item for _, item in fresh]

@@ -98,23 +98,60 @@ class AttackTests(unittest.TestCase):
         self.assertEqual(state(self.bob, 'alice'), ('ok', None))
         self.assertEqual([row['seq'] for row in fixture.rows(self.bob, 'alice')], [1])
 
-    def test_a_signed_second_history_marks_a_fork_and_reset_keeps_the_common_part(self):
-        for text in ('First shared lesson.', 'Second shared lesson.'):
-            fixture.lesson(self.alice, text)
+    def forked_copy(self, shared, ours, theirs):
+        """alice and a thief holding her key: `shared` common lessons, then `ours` for alice, `theirs` for the thief."""
+        for number in range(shared):
+            fixture.lesson(self.alice, 'Shared lesson %d.' % number)
         shutil.copytree(self.alice.folder, self.net.base / 'thief')
         thief = nodes.Node(self.net.base / 'thief')
-        fixture.lesson(self.alice, 'Third lesson of the real history.')
-        fixture.lesson(thief, 'Third lesson of the other history.')
-        fixture.lesson(thief, 'Fourth lesson of the other history.')
-        self.assertEqual(fixture.deliver(self.alice, self.bob), 3)
-        self.assertEqual(fixture.deliver(thief, self.bob), 0)
-        self.assertEqual(state(self.bob, 'alice'), ('forked', 2))
+        for number in range(ours):
+            fixture.lesson(self.alice, 'Lesson %d of the real history.' % number)
+        for number in range(theirs):
+            fixture.lesson(thief, 'Lesson %d of the other history.' % number)
         self.assertEqual(cert_fingerprint(thief.own_pem()), cert_fingerprint(self.alice.own_pem()))
+        return thief
+
+    def reset_by_review(self):
         answers = lambda prompt: 'y' if 'fetch again' in prompt else 's'
         done = review.review(self.bob, fixture.Screenless(), read=answers, write=lambda *a: None, terminal=True)
         self.assertEqual(done['reset'], 1)
-        self.assertEqual([row['seq'] for row in fixture.rows(self.bob, 'alice')], [1, 2])
+
+    def test_a_fork_shown_only_by_the_link_at_the_head_resets_everything_and_refetches(self):
+        thief = self.forked_copy(shared=2, ours=1, theirs=2)
+        self.assertEqual(fixture.deliver(self.alice, self.bob), 3)
+        self.assertEqual(fixture.deliver(thief, self.bob), 0)   # Only seq 4 is sent; its prev misses the head.
+        self.assertEqual(state(self.bob, 'alice'), ('forked', 0))
+        self.reset_by_review()
+        self.assertEqual(fixture.rows(self.bob, 'alice'), [])
         self.assertEqual(state(self.bob, 'alice'), ('ok', None))
+        self.assertEqual(fixture.deliver(self.alice, self.bob), 3)
+
+    def test_a_split_deep_below_the_head_needs_one_reset_and_one_round(self):
+        thief = self.forked_copy(shared=2, ours=4, theirs=3)   # The thief's history reached bob first.
+        self.assertEqual(fixture.deliver(thief, self.bob), 5)
+        self.assertEqual(fixture.deliver(self.alice, self.bob), 0)   # Only seq 6 is sent: the split depth is unknown.
+        self.assertEqual(state(self.bob, 'alice'), ('forked', 0))
+        self.reset_by_review()
+        self.assertEqual(state(self.bob, 'alice'), ('ok', None))
+        self.assertEqual(fixture.deliver(self.alice, self.bob), 6)
+        self.assertEqual(state(self.bob, 'alice'), ('ok', None))
+        with closing(self.alice.open()) as db:
+            real = [row['hash'] for row in db.execute("SELECT hash FROM entries WHERE author='alice' ORDER BY seq")]
+        self.assertEqual([row['hash'] for row in fixture.rows(self.bob, 'alice')], real)
+
+    def test_a_batch_carrying_the_disagreeing_entry_keeps_the_exact_common_part(self):
+        thief = self.forked_copy(shared=2, ours=1, theirs=2)
+        self.assertEqual(fixture.deliver(self.alice, self.bob), 3)
+        with closing(thief.open()) as db:
+            rows = [dict(row) for row in store.rows_between(db, 'alice', 1, 4)]
+            certs = {rows[-1]['fp']: store.cert(db, rows[-1]['fp'])['pem']}
+        with closing(self.bob.open()) as db:
+            app = self.bob.applier(db, fixture.Screenless())
+            message = exchange.parse_message(answer([full(row) for row in rows], certs), request=False)
+            self.assertEqual(app.apply_members(app.groups(message['entries']), message['certs']), 0)
+        self.assertEqual(state(self.bob, 'alice'), ('forked', 2))
+        self.reset_by_review()
+        self.assertEqual([row['seq'] for row in fixture.rows(self.bob, 'alice')], [1, 2])
         self.assertEqual(fixture.deliver(self.alice, self.bob), 1)
 
 
