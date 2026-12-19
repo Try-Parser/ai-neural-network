@@ -16,3 +16,34 @@ python3 peernode.py install
 ```
 
 Tests (standard library only): `python -I -B -m unittest discover -s tests -t tests`.
+
+## Skills and agents
+
+`skills/` and `agents/` hold portable working methods for AI assistants: skills (procedures such as
+self-improvement, self-healing, autonomous development, research, design and evaluation) and agent definitions
+(builder, reviewer, security, QA and other roles). They are plain Markdown plus a few standard-library scripts, name no
+project, and keep their learning files in `.neural-link/learning/` of the project they work in. Nothing installs
+them for you.
+
+Claude Code (per user):
+
+```
+cp -r skills/* ~/.claude/skills/
+cp agents/*.md ~/.claude/agents/
+```
+
+Other assistants: point them at the folders as plain files (for example, reference `skills/<name>/SKILL.md` from
+the assistant's instruction file).
+
+The reply gates are an opt-in Stop hook. Add the entry yourself to your Claude Code settings, with the script path in
+single quotes and `|| true` so a missing script never blocks a stop:
+
+```
+{"hooks": {"Stop": [{"hooks": [{"type": "command",
+  "command": "python -I '<home>/.claude/skills/self-improvement/scripts/reply_gates.py' || true"}]}]}}
+```
+
+Where a skill mentions `scripts/install.py`, copy the files by hand as shown above (this repository has no skill
+installer).
+
+Skill script tests: `python -I -B -m unittest discover -s skills/autonomous-development/scripts -p "test_*.py"`.
