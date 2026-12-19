@@ -1,0 +1,134 @@
+/* Peer status page: standalone (no shared styles), slate palette, dark default, light on request, system fonts, no motion. */
+:root {
+  --bg:#0b1220; --surface:#111a2e; --surface-2:#17223a; --line:#26324a; --line-strong:#3a4864;
+  --ink:#e2e8f0; --muted:#94a3b8; --accent:#7cb4ff; --focus:#7cb4ff;
+  --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --bar-ok:#22c55e; --bar-bad:#f87171; --bar-empty:#1e2a42;
+  color-scheme:dark;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace;
+  font-family:var(--sans); color:var(--ink); background:var(--bg); font-synthesis:none;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg:#f1f5f9; --surface:#fff; --surface-2:#f8fafc; --line:#e2e8f0; --line-strong:#cbd5e1;
+    --ink:#0f172a; --muted:#475569; --accent:#1d4ed8; --focus:#1d4ed8;
+    --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --bar-ok:#16a34a; --bar-bad:#dc2626; --bar-empty:#e2e8f0;
+    color-scheme:light;
+  }
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;font-size:15px;line-height:1.5}
+.net-refresh:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}
+p,h1,h2,ul,dl{margin:0}
+.net{max-width:1240px;margin:0 auto;padding:24px 24px 48px;display:grid;gap:16px}
+
+/* Header */
+.net-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-bottom:4px}
+.net-crumb{font-size:13px;color:var(--muted)}
+h1{margin-top:4px;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em}
+.net-sub{margin-top:4px;font-size:14px;color:var(--muted);max-width:72ch}
+.net-head-actions{display:grid;justify-items:end;gap:6px}
+.net-refresh{min-height:44px;min-width:112px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer;
+  color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:8px}
+.net-refresh:hover{background:var(--surface-2);border-color:var(--muted)}
+.net-refresh:disabled{cursor:progress;opacity:.65}
+.net-status{font-size:13px;color:var(--muted);min-height:20px}
+
+/* Shared pieces */
+.net-label{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.net-quiet{color:var(--muted);font-weight:400}
+.net-hint{font-size:13px;color:var(--muted)}
+.net-mono{font-family:var(--mono);font-size:13px}
+.net-num{text-align:right;font-variant-numeric:tabular-nums}
+.net-count{display:inline-block;min-width:24px;padding:0 8px;border-radius:999px;font-size:12px;line-height:20px;
+  text-align:center;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);font-variant-numeric:tabular-nums}
+.net-state{display:inline-flex;align-items:center;gap:7px;font-weight:600;white-space:nowrap}
+.net-dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+.net-state-ok{color:var(--ok)}.net-state-offline,.net-state-flooding{color:var(--warn)}
+.net-state-forked,.net-state-revoked{color:var(--bad)}
+.net-empty{font-size:14px;color:var(--muted);padding:12px 0 2px}
+
+/* This machine */
+.net-machine{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 20px;display:grid;gap:8px}
+.net-machine-row{display:flex;align-items:center;gap:12px 16px;flex-wrap:wrap}
+.net-machine-name{font-size:20px;font-weight:700;line-height:1.3}
+.net-tags{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.net-tag{display:inline-flex;align-items:center;min-height:28px;padding:2px 12px;border-radius:999px;font-size:13px;
+  background:var(--surface-2);border:1px solid var(--line)}
+.net-meta{font-size:13px;color:var(--muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+
+/* KPI row */
+.net-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.net-kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;gap:4px;min-width:0}
+.net-kpi-value{font-size:28px;line-height:1.15;font-weight:700;font-variant-numeric:tabular-nums}
+.net-kpi-note{font-size:13px;color:var(--muted)}
+
+/* Cards */
+.net-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 20px 18px;min-width:0}
+.net-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-bottom:12px}
+h2{font-size:16px;font-weight:650;display:flex;align-items:center;gap:8px}
+h2 .net-quiet{font-size:13px}
+.net-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}
+
+/* Members table */
+.net-table{width:100%;border-collapse:collapse;font-size:14px}
+.net-table th{text-align:left;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);
+  padding:8px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+.net-table th.net-num{text-align:right}
+.net-table td{padding:12px;border-bottom:1px solid var(--line);vertical-align:top}
+.net-table tbody tr:last-child td{border-bottom:0}
+.net-name{display:block;font-weight:650;font-size:15px}
+.net-secondary{display:block;margin-top:2px;font-family:var(--mono);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.net-address{white-space:nowrap}
+
+/* Connections per hour */
+.net-legend{list-style:none;padding:0;display:flex;gap:14px;font-size:13px;color:var(--muted)}
+.net-legend li{display:inline-flex;align-items:center;gap:6px}
+.net-swatch{width:10px;height:10px;border-radius:2px}
+.net-swatch-ok{background:var(--bar-ok)}.net-swatch-bad{background:var(--bar-bad)}
+.net-bars{display:flex;align-items:stretch;gap:2px;height:120px;padding-bottom:1px;border-bottom:1px solid var(--line-strong)}
+.net-bar{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;border-radius:2px 2px 0 0;
+  background:linear-gradient(to top,var(--bar-empty) 2px,transparent 2px)}
+.net-bar-ok{background:var(--bar-ok)}.net-bar-bad{background:var(--bar-bad)}
+.net-bar-ok,.net-bar-bad{width:100%;flex:none}
+.net-axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin:6px 0 10px}
+
+/* Listener */
+.net-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px;font-size:14px}
+.net-facts dt{color:var(--muted)}
+.net-facts dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.net-meter{margin-top:16px;display:grid;gap:6px}
+.net-meter-label{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--muted)}
+.net-meter-track{height:8px;border-radius:999px;background:var(--bar-empty);overflow:hidden}
+.net-meter-fill{height:100%;width:0;border-radius:999px;background:var(--accent)}
+
+/* Revoked */
+.net-revoked{list-style:none;padding:0;display:grid;gap:6px;font-size:14px}
+.net-revoked:empty{display:none}
+.net-revoked li{overflow-wrap:anywhere}
+
+
+@media (max-width:900px){
+  .net-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .net-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:720px){
+  .net{padding:16px 14px 32px;gap:12px}
+  h1{font-size:22px}
+  .net-head{flex-direction:column;align-items:stretch}
+  .net-head-actions{justify-items:stretch}
+  .net-refresh{width:100%}
+  .net-kpi{padding:12px 14px}.net-kpi-value{font-size:24px}
+  .net-machine,.net-card{padding:14px 16px}
+  /* Members become one block each on phones; every cell keeps its column label. */
+  .net-table thead{display:none}
+  .net-table,.net-table tbody,.net-table tr,.net-table td{display:block;width:100%}
+  .net-table tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  .net-table tbody tr:last-child{border-bottom:0}
+  .net-table td{border:0;padding:3px 0;display:grid;grid-template-columns:42% minmax(0,1fr);gap:10px;text-align:left}
+  .net-table td::before{content:attr(data-label);color:var(--muted);font-size:13px}
+  .net-table td.net-member{grid-template-columns:minmax(0,1fr);gap:2px;padding-bottom:6px}
+  .net-table td.net-member::before{content:none}
+  .net-table td.net-address{white-space:normal;overflow-wrap:anywhere}
+}

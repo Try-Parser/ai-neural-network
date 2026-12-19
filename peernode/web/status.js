@@ -1,0 +1,227 @@
+"use strict";
+// Peer status page, standalone (no shared scripts). Loads /api/status on open and on Refresh;
+// no polling, no forms, text only (textContent).
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const STATES = { ok: "OK", offline: "Offline", forked: "Forked", flooding: "Flooding", revoked: "Revoked" };
+  const SLOTS = 4;
+  const number = new Intl.NumberFormat();
+  const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+
+  function ago(seconds) {
+    if (!seconds) return "never";
+    const delta = seconds - Date.now() / 1000;
+    const steps = [[60, "second"], [3600, "minute"], [86400, "hour"], [Infinity, "day"]];
+    let size = 1;
+    for (const [limit, unit] of steps) {
+      if (Math.abs(delta) < limit) return relative.format(Math.round(delta / size), unit);
+      size = limit;
+    }
+    return relative.format(Math.round(delta / 86400), "day");
+  }
+
+  function exact(seconds) {
+    return seconds ? new Date(seconds * 1000).toLocaleString() : "";
+  }
+
+  function short(text, size) {
+    return text ? text.slice(0, size) + "…" : "";
+  }
+
+  function day(stamp) {   // "Dec 19 08:20:21 2026 GMT" (certificate notBefore) -> "Dec 19 2026"
+    const parts = String(stamp).split(/\s+/);
+    return parts.length >= 4 ? parts[0] + " " + parts[1] + " " + parts[3] : String(stamp);
+  }
+
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = String(text);
+    return node;
+  }
+
+  function stateBadge(state, words) {
+    const badge = element("span", "net-state net-state-" + state);   // The word carries the state; colour only repeats it.
+    const dot = element("span", "net-dot");
+    dot.setAttribute("aria-hidden", "true");
+    badge.append(dot, words[state] || state);
+    return badge;
+  }
+
+  function cell(row, label, className) {
+    const td = element("td", className);
+    td.dataset.label = label;
+    row.append(td);
+    return td;
+  }
+
+  function members(list) {
+    const body = $("net-members").tBodies[0];
+    body.replaceChildren();
+    for (const member of list) {
+      const row = document.createElement("tr");
+      const name = cell(row, "Member", "net-member");
+      name.append(element("span", "net-name", member.name), element("span", "net-secondary",
+        "fp " + short(member.fingerprint, 12) + " · serial " + short(member.serial, 10) +
+        (member.registered ? " · registered " + day(member.registered) : "")));
+      name.title = "Fingerprint " + member.fingerprint + "\nSerial " + (member.serial || "") +
+        "\nRegistered " + (member.registered || "");
+      cell(row, "State").append(stateBadge(member.state, STATES));
+      const last = cell(row, "Last exchange");
+      last.textContent = ago(member.lastExchange);
+      last.title = exact(member.lastExchange);
+      cell(row, "Head", "net-num").textContent = number.format(member.head);
+      cell(row, "Received today / total", "net-num").textContent =
+        number.format(member.receivedToday) + " / " + number.format(member.receivedTotal);
+      cell(row, "Hidden", "net-num").textContent = number.format(member.hidden);
+      const address = cell(row, "Address", "net-address");
+      address.textContent = member.address ? member.address + " · " + member.mode : "connects outward";
+      if (!member.address) address.classList.add("net-quiet");
+      body.append(row);
+    }
+    $("net-member-count").textContent = String(list.length);
+    $("net-members-empty").hidden = list.length > 0;
+    $("net-members").hidden = list.length === 0;
+  }
+
+  function machine(report) {
+    const self = report.machine;
+    $("net-machine-name").textContent = self.name || "not joined";
+    const tags = $("net-machine-tags");
+    tags.replaceChildren();
+    const sharing = element("li", "net-tag", self.sharing ? "Shares · " + self.mode + " at " + self.listen
+                                                         : "Connects outward only");
+    const listener = element("li", "net-tag");
+    listener.append(stateBadge(self.serveRunning ? "ok" : "offline",
+      { ok: "Listener running", offline: self.sharing ? "Listener stopped" : "No listener" }));
+    tags.append(sharing, listener);
+    $("net-machine-meta").textContent = "Own head " + number.format(self.ownHead) + " · network chain head " +
+      number.format(report.networkChainHead) + " · network fingerprint " + (short(self.networkFingerprint, 16) || "unknown") +
+      " · forbidden terms " + (self.forbiddenTerms === null || self.forbiddenTerms === undefined ? "not set (publishing off)"
+                                : number.format(self.forbiddenTerms));
+    $("net-machine-meta").title = self.networkFingerprint || "";
+  }
+
+  function kpis(report) {
+    const list = report.members;
+    const online = list.filter((member) => member.state === "ok").length;
+    $("net-kpi-online").textContent = number.format(online) + " / " + number.format(list.length);
+    $("net-kpi-online-note").textContent = list.length - online ? (list.length - online) + " need a look" : "all reachable";
+    const today = list.reduce((sum, member) => sum + member.receivedToday, 0);
+    const total = list.reduce((sum, member) => sum + member.receivedTotal, 0);
+    $("net-kpi-today").textContent = number.format(today);
+    $("net-kpi-today-note").textContent = number.format(total) + " in total";
+    $("net-kpi-waiting").textContent = number.format(report.waiting.incoming + report.waiting.outgoing);
+    $("net-kpi-waiting-note").textContent =
+      number.format(report.waiting.incoming) + " incoming · " + number.format(report.waiting.outgoing) + " outgoing";
+    const hour = Math.floor(Date.now() / 3600000) * 3600;
+    const current = report.hourly.find((bucket) => bucket.hour === hour);
+    const listens = report.machine.sharing || report.serve;
+    const refused48 = report.hourly.reduce((sum, bucket) => sum + bucket.refused, 0);
+    $("net-kpi-refused").textContent = listens ? number.format(current ? current.refused : 0) : "—";
+    $("net-kpi-refused-note").textContent = listens ? number.format(refused48) + " in 48 h" : "this machine does not listen";
+  }
+
+  function hourly(report) {
+    const bars = $("net-bars");
+    bars.replaceChildren();
+    const now = Math.floor(Date.now() / 3600000) * 3600;
+    const byHour = new Map(report.hourly.map((bucket) => [bucket.hour, bucket]));
+    const peak = Math.max(1, ...report.hourly.map((bucket) => bucket.accepted + bucket.refused));
+    let accepted = 0, refused = 0, busiest = null;
+    for (let index = 47; index >= 0; index -= 1) {
+      const bucket = byHour.get(now - index * 3600) || { accepted: 0, refused: 0 };
+      accepted += bucket.accepted;
+      refused += bucket.refused;
+      if (!busiest || bucket.accepted + bucket.refused > busiest.accepted + busiest.refused) {
+        busiest = Object.assign({ hour: now - index * 3600 }, bucket);
+      }
+      const column = element("div", "net-bar");
+      const bad = element("div", "net-bar-bad");
+      const ok = element("div", "net-bar-ok");
+      bad.style.height = (bucket.refused / peak) * 100 + "%";
+      ok.style.height = (bucket.accepted / peak) * 100 + "%";
+      column.append(bad, ok);
+      bars.append(column);
+    }
+    const listens = report.machine.sharing || report.serve;
+    let summary;
+    if (!listens) summary = "This machine connects outward, so it receives no connections to count.";
+    else if (!accepted && !refused) summary = "No connections in the last 48 hours.";
+    else summary = number.format(accepted) + " accepted, " + number.format(refused) + " refused. Busiest hour " +
+      new Date(busiest.hour * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " with " +
+      number.format(busiest.accepted + busiest.refused) + ".";
+    $("net-hourly-summary").textContent = summary;
+    bars.setAttribute("aria-label", "Connections per hour, last 48 hours. " + summary);
+    $("net-chart").hidden = !listens;
+    $("net-legend").hidden = !listens;
+  }
+
+  function listener(report) {
+    const serve = report.serve;
+    const list = $("net-serve");
+    list.replaceChildren();
+    const pairs = !report.machine.sharing && !serve ? [["Listener", "None. This machine connects outward."]] : [
+      ["Address", report.machine.listen ? report.machine.listen + " · " + report.machine.mode : "not set"],
+      ["Started", serve ? ago(serve.started) : "never"],
+      ["Connections since start", serve ? number.format(serve.connections) : "0"],
+      ["Counters written", serve ? ago(serve.written) : "never"]];
+    for (const [label, value] of pairs) list.append(element("dt", "", label), element("dd", "", value));
+    $("net-slots").hidden = !serve;
+    if (serve) {
+      $("net-slots-text").textContent = serve.peakSlots + " of " + SLOTS + " connection slots";
+      $("net-slots-fill").style.width = Math.min(100, (serve.peakSlots / SLOTS) * 100) + "%";
+    }
+  }
+
+  function revoked(list) {
+    const target = $("net-revoked");
+    target.replaceChildren();
+    for (const item of list) {
+      const entry = element("li");
+      entry.append(element("span", "net-mono", short(item.fingerprint, 16)),
+        element("span", "net-quiet", " valid up to entry " + item.afterSeq));
+      entry.title = item.fingerprint;
+      target.append(entry);
+    }
+    $("net-revoked-count").textContent = String(list.length);
+    $("net-revoked-empty").hidden = list.length > 0;
+  }
+
+  function render(report) {
+    if (!report.configured) {
+      $("net-status").textContent = "This machine has no peer node yet. Run peernode.py init in a terminal.";
+      return;
+    }
+    machine(report);
+    kpis(report);
+    members(report.members);
+    hourly(report);
+    listener(report);
+    revoked(report.revoked);
+    $("net-status").textContent = "Updated " + new Date().toLocaleTimeString() + ".";
+  }
+
+  async function load() {
+    const button = $("net-refresh");
+    const main = document.querySelector("main");
+    button.disabled = true;
+    main.setAttribute("aria-busy", "true");
+    $("net-status").textContent = "Loading…";
+    try {
+      const response = await fetch("/api/status", { cache: "no-store" });
+      if (!response.ok) throw new Error("status " + response.status);
+      render(await response.json());
+    } catch (error) {
+      $("net-status").textContent = "Could not read the peer status. Try Refresh.";
+    } finally {
+      button.disabled = false;
+      main.removeAttribute("aria-busy");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    $("net-refresh").addEventListener("click", load);
+    load();
+  });
+})();

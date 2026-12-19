@@ -1,0 +1,198 @@
+"""serve: the only listener. Accept loop, 4 slots, mutual TLS 1.3, one JSON line each way.
+
+Before TLS: 10 new connections per minute per source (IPv6 /64), 60 per minute in total, 4 slots; each slot runs
+the handshake and the line read non-blocking against one absolute 5 s deadline from accept. No HTTP, no routes.
+Counters are written once a minute after a connection and once on a clean stop; stranger addresses never.
+"""
+from collections import deque
+from contextlib import closing
+import ipaddress
+import json
+import os
+import socket
+import ssl
+import threading
+import time
+
+from . import exchange, store
+from .crypto import NETWORK, PeerError
+from .tls import handshake, peer_identity, read_line, server_context, write_all
+
+SLOTS = 4
+DEADLINE = 5.0
+PER_SOURCE, GLOBAL = 10, 60
+
+
+def listen_address(mode, host, port):
+    """The address to bind after the listen check: private only for local; a specific address for public."""
+    try:
+        address = ipaddress.ip_address(socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)[0][4][0])
+    except (OSError, ValueError, IndexError):
+        raise PeerError('The listen host does not resolve.') from None
+    if address.is_unspecified:
+        raise PeerError('Listen on a specific address, never 0.0.0.0 or ::.')
+    if mode == 'local' and not (address.is_private and not address.is_loopback or address.is_link_local):
+        raise PeerError('local mode listens on a private address only (RFC 1918, link-local, IPv6 ULA).')
+    if mode not in ('local', 'public'):
+        raise PeerError('mode is local or public.')
+    return str(address)
+
+
+def source_key(address):
+    value = ipaddress.ip_address(address.split('%')[0])
+    if value.version == 6:
+        if value.ipv4_mapped is not None:
+            return str(value.ipv4_mapped)
+        return str(ipaddress.ip_network(str(value) + '/64', strict=False))
+    return str(value)
+
+
+class Limits:
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.sources, self.all = clock, {}, deque()
+
+    def allow(self, address):
+        now, key = self.clock(), source_key(address)
+        window = self.sources.setdefault(key, deque())
+        for queue in (window, self.all):
+            while queue and now - queue[0] > 60:
+                queue.popleft()
+        if len(window) >= PER_SOURCE or len(self.all) >= GLOBAL:
+            return False
+        window.append(now)
+        self.all.append(now)
+        for stale in [k for k, q in self.sources.items() if not q]:
+            del self.sources[stale]
+        return True
+
+
+class Server:
+    def __init__(self, node, host, port, screen_factory=None, deadline=DEADLINE, slots=SLOTS):
+        self.node, self.host, self.port, self.deadline = node, host, port, deadline
+        self.context, self.limits = server_context(node), Limits()
+        self.free = threading.BoundedSemaphore(slots)
+        self.screen_factory, self.screen = screen_factory, None
+        self.lock, self.stopping, self.busy = threading.Lock(), False, 0
+        self.counts, self.state = {}, {'pid': os.getpid(), 'started': time.time(), 'connections': 0, 'peak_slots': 0}
+        self.last_write, self.listener = 0.0, None
+
+    def count(self, accepted):
+        with self.lock:
+            hour = int(time.time() // 3600)
+            done = self.counts.setdefault(hour, [0, 0])
+            done[0 if accepted else 1] += 1
+            self.state['connections'] += 1
+            due = time.monotonic() - self.last_write >= 60
+            if due:
+                self.last_write = time.monotonic()
+        if due:
+            self.flush()
+
+    def flush(self, stopped=False):
+        with self.lock:
+            counts = {hour: tuple(pair) for hour, pair in self.counts.items()}
+            state = dict(self.state, stopped=time.time() if stopped else None)
+        store.write_usage(self.node.folder / 'peer.sqlite3', counts, state)
+
+    def bind(self):
+        family = socket.AF_INET6 if ':' in self.host else socket.AF_INET
+        self.listener = socket.socket(family, socket.SOCK_STREAM)
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        self.listener.bind((self.host, self.port))
+        self.listener.listen(16)
+        self.port = self.listener.getsockname()[1]
+        return self.port
+
+    def serve_forever(self):
+        if self.listener is None:
+            self.bind()
+        self.flush()
+        try:
+            while not self.stopping:
+                try:
+                    sock, address = self.listener.accept()   # Blocks: no timers, no work while idle.
+                except OSError:
+                    break
+                if self.stopping:
+                    sock.close()
+                    break
+                accepted_at = time.monotonic()
+                try:
+                    admitted = self.limits.allow(address[0])
+                except ValueError:
+                    admitted = False
+                if not admitted or not self.free.acquire(blocking=False):
+                    sock.close()
+                    self.count(False)
+                    continue
+                with self.lock:
+                    self.busy += 1
+                    self.state['peak_slots'] = max(self.state['peak_slots'], self.busy)
+                threading.Thread(target=self.slot, args=(sock, accepted_at), daemon=True).start()
+        finally:
+            self.flush(stopped=True)
+
+    def stop(self):
+        self.stopping = True
+        try:
+            with socket.create_connection((self.host, self.port), timeout=1):
+                pass   # Wakes the blocking accept.
+        except OSError:
+            pass
+        self.listener.close()
+
+    def slot(self, sock, accepted_at):
+        accepted = False
+        try:
+            accepted = self.exchange(sock, accepted_at + self.deadline)
+        except (OSError, TimeoutError, ssl.SSLError, ValueError, PeerError, store.sqlite3.Error):
+            accepted = False
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            with self.lock:
+                self.busy -= 1
+            self.free.release()
+            self.count(accepted)
+
+    def exchange(self, sock, deadline):
+        sock.setblocking(False)
+        tls = self.context.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
+        try:
+            handshake(tls, deadline)
+            with closing(store.connect(self.node.folder / 'peer.sqlite3')) as db:
+                who = peer_identity(tls, store.revoked(db))
+                if who is None:
+                    return False
+                line = read_line(tls, deadline)
+                message = exchange.parse_message(line, request=True) if line is not None else None
+                if message is None or message['to'] != self.node.name:
+                    return False
+                if self.screen is None and self.screen_factory:
+                    self.screen = self.screen_factory()
+                answer = respond(self.node, db, message, who, self.screen)
+                if answer is None:
+                    return False
+                write_all(tls, answer, time.monotonic() + self.deadline)
+                return True
+        finally:
+            tls.close()
+
+
+def respond(node, db, message, who, screen):
+    """Callee: network chain first, re-check the caller, store its own entries, answer everything newer."""
+    name, fp = who
+    app = node.applier(db, screen)
+    groups = app.groups(message['entries'])
+    app.apply_network(groups.pop(NETWORK, []))
+    if fp in store.revoked(db):
+        return None   # Revoked by the chain it just pushed: no answer, its member entries dropped.
+    app.apply_members(groups, message['certs'], sender=name)
+    with store.transaction(db):
+        store.record_peer(db, name, message['have'])
+    entries, certs = exchange.outgoing(db, message['have'], exchange.relay_authors(db, exclude={name}))
+    answer = {'have': store.have(db), 'entries': entries, 'certs': certs}
+    return json.dumps(answer, separators=(',', ':')).encode('ascii') + b'\n'

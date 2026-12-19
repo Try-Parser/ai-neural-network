@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Peer network status</title>
+  <link rel="stylesheet" href="status.css">
+  <script src="status.js" defer></script>
+</head>
+<body>
+  <main class="net" aria-labelledby="net-title">
+    <header class="net-head">
+      <div class="net-head-text">
+        <p class="net-crumb">Peer node</p>
+        <h1 id="net-title">Peer network</h1>
+        <p class="net-sub">Read-only counts and identities. Setup and review decisions stay in the terminal.</p>
+      </div>
+      <div class="net-head-actions">
+        <button type="button" id="net-refresh" class="net-refresh">Refresh</button>
+        <p id="net-status" class="net-status" role="status" aria-live="polite">Loading…</p>
+      </div>
+    </header>
+
+    <section class="net-machine" aria-labelledby="net-machine-title">
+      <h2 id="net-machine-title" class="net-label">This machine</h2>
+      <div class="net-machine-row">
+        <p id="net-machine-name" class="net-machine-name">—</p>
+        <ul id="net-machine-tags" class="net-tags" aria-label="Machine state"></ul>
+      </div>
+      <p id="net-machine-meta" class="net-meta"></p>
+    </section>
+
+    <section class="net-kpis" aria-label="Summary">
+      <div class="net-kpi"><p class="net-label">Members online</p><p class="net-kpi-value" id="net-kpi-online">—</p>
+        <p class="net-kpi-note" id="net-kpi-online-note"></p></div>
+      <div class="net-kpi"><p class="net-label">Received today</p><p class="net-kpi-value" id="net-kpi-today">—</p>
+        <p class="net-kpi-note" id="net-kpi-today-note"></p></div>
+      <div class="net-kpi"><p class="net-label">Waiting for review</p><p class="net-kpi-value" id="net-kpi-waiting">—</p>
+        <p class="net-kpi-note" id="net-kpi-waiting-note"></p></div>
+      <div class="net-kpi"><p class="net-label">Refused, last hour</p><p class="net-kpi-value" id="net-kpi-refused">—</p>
+        <p class="net-kpi-note" id="net-kpi-refused-note"></p></div>
+    </section>
+
+    <section class="net-card" aria-labelledby="net-members-title">
+      <div class="net-card-head">
+        <h2 id="net-members-title">Members <span id="net-member-count" class="net-count">0</span></h2>
+        <p class="net-hint">Check names, fingerprints and serials against the network owner's issued list.</p>
+      </div>
+      <table id="net-members" class="net-table">
+        <thead><tr><th scope="col">Member</th><th scope="col">State</th><th scope="col">Last exchange</th>
+          <th scope="col" class="net-num">Head</th><th scope="col" class="net-num">Received today / total</th>
+          <th scope="col" class="net-num">Hidden</th><th scope="col">Address</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="net-members-empty" class="net-empty" hidden>No other members known yet. They appear after the first exchange.</p>
+    </section>
+
+    <div class="net-grid">
+      <section class="net-card" aria-labelledby="net-hourly-title">
+        <div class="net-card-head">
+          <h2 id="net-hourly-title">Connections per hour <span class="net-quiet">last 48 h</span></h2>
+          <ul class="net-legend" id="net-legend" aria-hidden="true">
+            <li><span class="net-swatch net-swatch-ok"></span>Accepted</li>
+            <li><span class="net-swatch net-swatch-bad"></span>Refused</li>
+          </ul>
+        </div>
+        <div id="net-chart">
+          <div id="net-bars" class="net-bars" role="img" aria-label="No connection data"></div>
+          <div class="net-axis" aria-hidden="true"><span>48 h ago</span><span>now</span></div>
+        </div>
+        <p id="net-hourly-summary" class="net-hint"></p>
+      </section>
+      <section class="net-card" aria-labelledby="net-serve-title">
+        <div class="net-card-head"><h2 id="net-serve-title">Listener</h2></div>
+        <dl id="net-serve" class="net-facts"></dl>
+        <div id="net-slots" class="net-meter" hidden>
+          <p class="net-meter-label"><span>Busiest moment</span><span id="net-slots-text"></span></p>
+          <div class="net-meter-track" aria-hidden="true"><div id="net-slots-fill" class="net-meter-fill"></div></div>
+        </div>
+      </section>
+    </div>
+
+    <section class="net-card" aria-labelledby="net-revoked-title">
+      <div class="net-card-head">
+        <h2 id="net-revoked-title">Revoked certificates <span id="net-revoked-count" class="net-count">0</span></h2>
+      </div>
+      <ul id="net-revoked" class="net-revoked"></ul>
+      <p id="net-revoked-empty" class="net-empty">No certificates revoked.</p>
+    </section>
+  </main>
+</body>
+</html>

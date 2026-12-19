@@ -1,0 +1,160 @@
+"""The exchange: one JSON line each way, network chain first, head-only verification.
+
+Wire entry: {"entry": {v, node, seq, prev, kind, ...}, "sig": base64, "fp": sha256} (sig and fp wherever the sender
+holds them; the receiver verifies only the batch head) or {"stub": {node, seq, hash, prev}} for a text-less entry.
+"""
+import hashlib
+import json
+import re
+
+from . import store
+from .crypto import NAME, NETWORK, PeerError, cert_fingerprint
+
+MAX_LINE = 256 * 1024
+MAX_ENTRIES = 200
+MAX_NETWORK = 40
+HEX = re.compile(r'[0-9a-f]{64}')
+HOST = re.compile(r'[A-Za-z0-9][A-Za-z0-9.:-]{0,252}')
+SIG = re.compile(r'[A-Za-z0-9+/=]{40,200}')
+TOPIC = re.compile(r'[a-z0-9-]{1,40}')
+
+
+def canonical(entry):
+    return json.dumps(entry, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')
+
+
+def digest(entry):
+    return hashlib.sha256(canonical(entry)).hexdigest()
+
+
+def _author(value):
+    return isinstance(value, str) and (value == NETWORK or NAME.fullmatch(value) is not None)
+
+
+def _int(value, low, high):
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def valid_entry(entry):
+    """Strict schema; kinds lesson, address and revoke (revoke only on the network chain)."""
+    if not isinstance(entry, dict) or entry.get('v') != 1 or not _author(entry.get('node')):
+        return False
+    if not _int(entry.get('seq'), 1, 10 ** 9) or not isinstance(entry.get('prev'), str) or not HEX.fullmatch(entry['prev']):
+        return False
+    kind, fields = entry.get('kind'), set(entry) - {'v', 'node', 'seq', 'prev', 'kind'}
+    if (entry['node'] == NETWORK) != (kind == 'revoke'):
+        return False
+    if kind == 'lesson':
+        return (fields == {'topic', 'text'} and isinstance(entry['topic'], str) and TOPIC.fullmatch(entry['topic'])
+                is not None and isinstance(entry['text'], str) and 0 < len(entry['text']) <= 400)
+    if kind == 'address':
+        if fields != {'host', 'port', 'mode'} or entry['mode'] not in ('local', 'public', 'off'):
+            return False
+        if entry['mode'] == 'off':
+            return entry['host'] == '' and entry['port'] == 0
+        return isinstance(entry['host'], str) and HOST.fullmatch(entry['host']) is not None and _int(entry['port'], 1, 65535)
+    if kind == 'revoke':
+        return (fields == {'fingerprint', 'after_seq'} and isinstance(entry['fingerprint'], str)
+                and HEX.fullmatch(entry['fingerprint']) is not None and _int(entry['after_seq'], 0, 10 ** 9))
+    return False
+
+
+def parse_wire(item):
+    """(author, seq, hash, prev, entry-or-None, sig, fp) or None for anything malformed."""
+    if not isinstance(item, dict):
+        return None
+    if set(item) == {'stub'}:
+        stub = item['stub']
+        if (isinstance(stub, dict) and set(stub) == {'node', 'seq', 'hash', 'prev'} and _author(stub['node'])
+                and _int(stub['seq'], 1, 10 ** 9) and all(isinstance(stub[k], str) and HEX.fullmatch(stub[k])
+                                                           for k in ('hash', 'prev'))):
+            return stub['node'], stub['seq'], stub['hash'], stub['prev'], None, None, None
+        return None
+    if not set(item) <= {'entry', 'sig', 'fp'} or not valid_entry(item.get('entry')):
+        return None
+    sig, fp = item.get('sig'), item.get('fp')
+    if (sig is None) != (fp is None) or (sig is not None and not (isinstance(sig, str) and SIG.fullmatch(sig)
+                                                                  and isinstance(fp, str) and HEX.fullmatch(fp))):
+        return None
+    entry = item['entry']
+    return entry['node'], entry['seq'], digest(entry), entry['prev'], entry, sig, fp
+
+
+def parse_message(line, request):
+    """The decoded message or None. request: {v, to, have, entries, certs}; answer: {have, entries, certs}."""
+    if len(line) > MAX_LINE:
+        return None
+    try:
+        message = json.loads(line.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    keys = {'v', 'to', 'have', 'entries', 'certs'} if request else {'have', 'entries', 'certs'}
+    if not isinstance(message, dict) or set(message) != keys or (request and (message['v'] != 1 or not _author(message['to']))):
+        return None
+    have, entries, certs = message['have'], message['entries'], message['certs']
+    if (not isinstance(have, dict) or len(have) > 64 or not all(_author(k) and _int(v, 0, 10 ** 9) for k, v in have.items())
+            or not isinstance(entries, list) or len(entries) > MAX_ENTRIES
+            or not isinstance(certs, dict) or len(certs) > MAX_NETWORK):
+        return None
+    parsed = [parse_wire(item) for item in entries]
+    if None in parsed or not all(HEX.fullmatch(fp) and isinstance(pem, str) and len(pem) < 4096
+                                 for fp, pem in certs.items()):
+        return None
+    message['entries'] = parsed
+    return message
+
+
+def wire(row, signed):
+    entry = store.entry_of(row)
+    if entry is None or row['hidden']:
+        return {'stub': {'node': row['author'], 'seq': row['seq'], 'hash': row['hash'], 'prev': row['prev']}}
+    item = {'entry': entry}
+    if signed:
+        item.update(sig=row['sig'], fp=row['fp'])
+    return item
+
+
+def _slice(db, author, above, room):
+    """Entries above `above` ending at a signed entry (head-only verification), at most `room` of them."""
+    top, _ = store.head(db, author)
+    if top <= above or room <= 0:
+        return [], None
+    rows = store.rows_between(db, author, above + 1, min(top, above + room))
+    while rows and (not rows[-1]['sig'] or rows[-1]['hidden'] or rows[-1]['body'] is None):
+        rows.pop()
+    if not rows:
+        return [], None
+    return [wire(row, bool(row['sig'])) for row in rows], rows[-1]['fp']
+
+
+def outgoing(db, peer_have, authors, own_name=None):
+    """Wire entries for the given authors (network chain first) above peer_have, capped by count and size."""
+    items, certs = [], {}
+    for author in authors:
+        part, fp = _slice(db, author, peer_have.get(author, 0), MAX_ENTRIES - len(items))
+        if not part:
+            continue
+        if author != NETWORK and fp:
+            row = store.cert(db, fp)
+            if row is None:
+                continue
+            certs[fp] = row['pem']
+        trial = items + part
+        if len(json.dumps({'entries': trial, 'certs': certs})) > MAX_LINE - 8192:
+            certs.pop(fp, None)
+            break
+        items = trial
+    return items, certs
+
+
+def relay_authors(db, exclude=()):
+    forked = {row[0] for row in db.execute("SELECT author FROM authors WHERE state='forked'")}
+    names = sorted(name for name in store.have(db) if name not in exclude and name not in forked and name != NETWORK)
+    return [NETWORK] + names
+
+
+def pem_fingerprint_ok(fp, pem):
+    try:
+        return cert_fingerprint(pem) == fp
+    except PeerError:
+        return False

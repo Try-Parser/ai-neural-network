@@ -1,0 +1,2 @@
+# DEMO ONLY forbidden-terms list: a real one lives outside any repository (one literal term per line).
+demo-codename

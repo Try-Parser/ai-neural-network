@@ -1,0 +1,142 @@
+"""The read-only status report shared by `status`, `status --web` and the peer_status tool.
+
+Counts and identities only: never lesson text, keys, passphrases or stranger addresses; the store is opened read-only.
+"""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+
+from .crypto import NETWORK
+from .screen import load_terms
+
+
+def _read_config(folder):
+    try:
+        return json.loads((Path(folder) / 'config.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def _pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == 'nt':
+        return True   # Windows has no signal-0 probe in the standard library; the state row decides.
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _term_count(config):
+    terms = load_terms(config.get('forbidden_terms'))
+    return None if terms is None else len(terms)
+
+
+def _state(row, author, revoked_names, peer):
+    if author in revoked_names:
+        return 'revoked'
+    if row is not None and row['state'] in ('forked', 'flooding'):
+        return row['state']
+    if peer is not None and peer['failures'] and (peer['last_try'] or 0) > (peer['last_ok'] or 0):
+        return 'offline'
+    return 'ok'
+
+
+def report(folder, now=None):
+    now = time.time() if now is None else now
+    folder = Path(folder)
+    config = _read_config(folder)
+    path = folder / 'peer.sqlite3'
+    if config is None or not path.is_file():
+        return {'configured': False}
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)) as db:
+        db.row_factory = sqlite3.Row
+        return _report(db, folder, config, now)
+
+
+def _report(db, folder, config, now):
+    name, share = config.get('name'), config.get('share') or {}
+    heads = {row['author']: row['seq'] for row in db.execute('SELECT author, MAX(seq) AS seq FROM entries GROUP BY author')}
+    revocations = {row['fp']: row['after_seq'] for row in db.execute('SELECT fp, after_seq FROM revocations')}
+    certs = db.execute('SELECT fp, name, serial, not_before FROM certs ORDER BY name, not_before').fetchall()
+    revoked_names = {row['name'] for row in certs if row['fp'] in revocations
+                     and not any(other['name'] == row['name'] and other['fp'] not in revocations for other in certs)}
+    authors = {row['author']: row for row in db.execute('SELECT * FROM authors')}
+    peers = {row['name']: row for row in db.execute('SELECT * FROM peers')}
+    addresses = {}
+    for row in db.execute("SELECT author, body FROM entries WHERE kind='address' ORDER BY author, seq"):
+        addresses[row['author']] = json.loads(row['body']) if row['body'] else None
+    hidden = {row['author']: row['n'] for row in db.execute(
+        'SELECT author, COUNT(*) AS n FROM entries WHERE hidden=1 GROUP BY author')}
+    members = []
+    for cert in certs:
+        if cert['name'] == name:
+            continue
+        author = authors.get(cert['name'])
+        address = addresses.get(cert['name']) or {}
+        peer = peers.get(cert['name'])
+        members.append({
+            'name': cert['name'], 'fingerprint': cert['fp'], 'serial': cert['serial'],
+            'registered': cert['not_before'], 'certificateRevoked': cert['fp'] in revocations,
+            'address': '%s:%s' % (address['host'], address['port']) if address.get('mode') in ('local', 'public') else '',
+            'mode': address.get('mode') or '',
+            'state': _state(author, cert['name'], revoked_names, peer),
+            'lastExchange': (peer['last_ok'] if peer else None) or (author['last_exchange'] if author else None),
+            'head': heads.get(cert['name'], 0),
+            'receivedToday': author['today'] if author and author['day'] == time.strftime('%Y-%m-%d', time.gmtime(now)) else 0,
+            'receivedTotal': author['total'] if author else 0,
+            'hidden': hidden.get(cert['name'], 0)})
+    serve = db.execute('SELECT * FROM serve_state WHERE id=1').fetchone()
+    first_hour = int(now // 3600) - 47
+    hourly = [{'hour': row['hour'] * 3600, 'accepted': row['accepted'], 'refused': row['refused']}
+              for row in db.execute('SELECT * FROM usage WHERE hour>=? ORDER BY hour', (first_hour,))]
+    undecided = db.execute(
+        "SELECT COUNT(*) FROM entries WHERE kind='lesson' AND hidden=0 AND author<>? AND hash NOT IN "
+        "(SELECT hash FROM decisions)", (name or '',)).fetchone()[0]
+    return {
+        'configured': True,
+        'machine': {'name': name, 'sharing': bool(share), 'mode': share.get('mode', ''),
+                    'listen': '%s:%s' % (share['host'], share['port']) if share else '',
+                    'serveRunning': bool(serve and serve['stopped'] is None and _pid_alive(serve['pid'])),
+                    'ownHead': heads.get(name, 0) if name else 0,
+                    'networkFingerprint': config.get('network_fingerprint', ''),
+                    'forbiddenTerms': _term_count(config)},
+        'members': members,
+        'revoked': [{'fingerprint': fp, 'afterSeq': after} for fp, after in sorted(revocations.items())],
+        'networkChainHead': heads.get(NETWORK, 0),
+        'waiting': {'outgoing': db.execute("SELECT COUNT(*) FROM outgoing WHERE state='waiting'").fetchone()[0],
+                    'incoming': undecided},
+        'hourly': hourly,
+        'serve': None if serve is None else {'started': serve['started'], 'written': serve['written'],
+                                             'stopped': serve['stopped'], 'connections': serve['connections'],
+                                             'peakSlots': serve['peak_slots']},
+    }
+
+
+def as_text(report):
+    """The report as plain terminal text (the default of `status`)."""
+    if not report.get('configured'):
+        return 'No peer node here yet: run init.'
+    machine, waiting = report['machine'], report['waiting']
+    terms = machine['forbiddenTerms']
+    lines = ['Machine %s  sharing: %s  listener: %s' % (machine['name'] or 'not joined', (machine['mode'] + ' at '
+             + machine['listen']) if machine['sharing'] else 'no', 'running' if machine['serveRunning'] else 'stopped'),
+             'Own head %d  network chain head %d  forbidden terms: %s' % (machine['ownHead'], report['networkChainHead'],
+                                                                      'not set' if terms is None else '%d terms' % terms),
+             'Network fingerprint %s' % (machine['networkFingerprint'] or 'unknown'),
+             'Waiting for review: %d incoming, %d outgoing' % (waiting['incoming'], waiting['outgoing']), '',
+             'Members (%d):' % len(report['members'])]
+    for member in report['members']:
+        lines.append('  %-20s %-9s head %-6d today %-4d total %-6d hidden %-4d %s' % (
+            member['name'], member['state'], member['head'], member['receivedToday'], member['receivedTotal'],
+            member['hidden'], member['address'] or 'connects outward'))
+        lines.append('    fingerprint %s serial %s registered %s' % (member['fingerprint'], member['serial'],
+                                                                   member['registered']))
+    for item in report['revoked']:
+        lines.append('Revoked %s valid up to entry %d' % (item['fingerprint'], item['afterSeq']))
+    return '\n'.join(lines)

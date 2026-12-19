@@ -1,0 +1,129 @@
+"""Peer store: caps, flooding, format version, rotation after theft, batch fingerprints, receiver-side follow."""
+from contextlib import closing
+import json
+import shutil
+import sqlite3
+import time
+import unittest
+
+import peer_fixture as fixture
+from peernode import client, exchange, identity, node as nodes, store
+from peernode.tools import Tools
+from peernode.crypto import cert_fingerprint
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.net = fixture.Network(self)
+
+    def test_over_the_cap_the_oldest_bodies_go_and_the_chain_still_links(self):
+        self.assertEqual(store.MAX_BODIES, 5000)
+        alice, bob, carol = self.net.member('alice'), self.net.member('bob'), self.net.member('carol')
+        for number in range(8):
+            fixture.lesson(alice, 'Lesson number %d about tests.' % number)
+        fixture.lesson(alice, 'refuse-me hidden lesson')
+        fixture.lesson(alice, 'The newest lesson.')
+        self.assertEqual(fixture.deliver(alice, bob), 10)
+        with closing(bob.open()) as db, store.transaction(db):
+            store.cap_bodies(db, 'alice', limit=4)
+        kept = fixture.rows(bob, 'alice')
+        self.assertEqual([row['hidden'] for row in kept], [2] * 6 + [0, 0, 1, 0])
+        self.assertTrue(all(row['body'] is None for row in kept[:6]))
+        self.assertEqual(fixture.deliver(bob, carol), 10)   # Stubs carry the dropped and hidden entries; links verify.
+        self.assertEqual([row['hash'] for row in fixture.rows(carol, 'alice')], [row['hash'] for row in kept])
+
+    def test_more_than_200_new_in_a_day_stores_nothing_and_marks_flooding(self):
+        alice, bob = self.net.member('alice'), self.net.member('bob')
+        for number in range(150):
+            fixture.lesson(alice, 'Bulk lesson %d.' % number)
+        self.assertEqual(fixture.deliver(alice, bob), 150)
+        for number in range(51):
+            fixture.lesson(alice, 'Second bulk lesson %d.' % number)
+        self.assertEqual(fixture.deliver(alice, bob), 0)
+        self.assertEqual(len(fixture.rows(bob, 'alice')), 150)
+        with closing(bob.open()) as db:
+            self.assertEqual(db.execute("SELECT state FROM authors WHERE author='alice'").fetchone()[0], 'flooding')
+
+    def test_format_version_older_migrates_newer_refuses_nothing_lost(self):
+        alice = self.net.member('alice')
+        fixture.lesson(alice, 'Kept across versions.')
+        path = alice.folder / nodes.STORE
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("DELETE FROM meta WHERE key='format'")
+            db.commit()
+        with closing(alice.open()) as db:
+            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='format'").fetchone()[0], str(store.FORMAT))
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM entries').fetchone()[0], 1)
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("UPDATE meta SET value='99' WHERE key='format'")
+            db.commit()
+        with self.assertRaises(store.StoreError) as caught:
+            alice.open()
+        self.assertIn('99', str(caught.exception))
+        self.assertIn(str(store.FORMAT), str(caught.exception))
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM entries').fetchone()[0], 1)
+
+    def test_a_format_1_store_gains_the_reason_column_and_keeps_its_entries(self):
+        alice = self.net.member('alice')
+        fixture.lesson(alice, 'Kept across the format 1 to 2 migration.')
+        path = alice.folder / nodes.STORE
+        with closing(sqlite3.connect(path)) as db:
+            db.execute('ALTER TABLE entries DROP COLUMN reason')
+            db.execute("UPDATE meta SET value='1' WHERE key='format'")
+            db.commit()
+        with closing(alice.open()) as db:
+            self.assertIn('reason', {row[1] for row in db.execute('PRAGMA table_info(entries)')})
+            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='format'").fetchone()[0], '2')
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM entries').fetchone()[0], 1)
+
+    def test_rotation_after_theft_continues_at_own_head_and_drops_the_thief(self):
+        keyholder = self.net.owner_member()
+        alice, bob = self.net.member('alice'), self.net.member('bob')
+        old = cert_fingerprint(alice.own_pem())
+        fixture.lesson(alice, 'First good lesson.')
+        fixture.lesson(alice, 'Second good lesson.')
+        shutil.copytree(alice.folder, self.net.base / 'thief')
+        thief = nodes.Node(self.net.base / 'thief')
+        fixture.lesson(alice, 'Third good lesson, signed before the theft was known.')
+        fixture.lesson(thief, 'Third forged lesson from the stolen key.')
+        self.assertEqual(fixture.deliver(thief, bob), 3)
+        with closing(bob.open()) as db:
+            self.assertEqual({row['batch_fp'] for row in db.execute("SELECT batch_fp FROM entries WHERE author='alice'")},
+                             {old})
+        with closing(keyholder.open()) as db:
+            keyholder.append_network(db, old, 2, fixture.PASSPHRASE)
+        fixture.deliver(keyholder, bob, authors=[exchange.NETWORK])
+        self.assertEqual([row['seq'] for row in fixture.rows(bob, 'alice')], [1, 2])
+        identity.member_init(alice.folder, alice.tool, 'alice', rotate=True)
+        output, _ = identity.register(self.net.owner, self.net.owner_tool, alice.folder / identity.NODE_CSR, 'alice',
+                                      fixture.PASSPHRASE, replace=old)
+        identity.join(alice.folder, alice.tool, output, self.net.owner / identity.NETWORK_CRT, self.net.fingerprint)
+        with closing(alice.open()) as db:
+            alice.remember_own_cert(db)
+        entry = fixture.lesson(alice, 'Fourth lesson with the new key.')
+        self.assertEqual(entry['seq'], 4)
+        self.assertEqual(fixture.deliver(alice, bob), 2)
+        real = [row['hash'] for row in fixture.rows(alice, 'alice')]
+        stored = fixture.rows(bob, 'alice')
+        self.assertEqual([row['hash'] for row in stored], real)
+        new = cert_fingerprint(alice.own_pem())
+        self.assertEqual([row['batch_fp'] for row in stored], [old, old, new, new])
+
+    def test_follow_is_applied_by_the_receiver_only(self):
+        alice, bob = self.net.member('alice'), self.net.member('bob')
+        bob.config['follow'] = ['testing']
+        bob.save_config()
+        listener = fixture.listen(self, alice, fixture.Screenless())
+        fixture.lesson(alice, 'A testing lesson.', topic='testing')
+        fixture.lesson(alice, 'A review lesson.', topic='review')
+        request = client.request_for(bob, 'alice')
+        self.assertNotIn(b'follow', request)
+        fixture.seeds(bob, listener)
+        self.assertEqual(client.ask(bob, fixture.Screenless())['stored'], 2)
+        result, _ = Tools(nodes.Node(bob.folder), fixture.Screenless).ask_peers('lesson')
+        self.assertEqual([item['topic'] for item in result['untrusted_peer_data']], ['testing'])
+
+
+if __name__ == '__main__':
+    unittest.main()

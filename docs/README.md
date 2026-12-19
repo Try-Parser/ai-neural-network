@@ -1,0 +1,171 @@
+# Peer node
+
+A minimal node that lets machines you registered share short, owner-approved lessons with each other, on a LAN or
+across the internet, with no central server and no central repository. Each machine keeps its own signed log;
+machines exchange only what the other side lacks and relay what they learned from others, like Bitcoin nodes, but
+membership is closed: only machines the network owner registered can connect. Any MCP client (Claude Code, Codex or
+another) reads what other machines shared. Decision record: [ADR 0001](adr/0001-peer-node.md).
+
+Nothing crosses machines without the owner at a terminal: a model can only queue a lesson (`publish_entry`), and
+`review` (it refuses without a terminal) decides what is published and what is used locally. Questions asked through
+`ask_peers` never leave the machine.
+
+## Requirements
+
+Python 3.11 or later (its `ssl` on OpenSSL 1.1.1+) and the OpenSSL command line 3.0 or later; nothing else.
+Low-spec target: 1 CPU core (x86-64 or 64-bit ARM), 512 MB RAM, 300 MB free disk.
+
+| System | Python | OpenSSL command line |
+| --- | --- | --- |
+| Windows 10/11 | python.org installer (per user, no admin) | Git for Windows (found in its `usr/bin` or `mingw64/bin`) or any OpenSSL 3 on `PATH` |
+| Linux (Debian 12, Raspberry Pi OS 12, Ubuntu 24.04+) | system `python3` | system `openssl` |
+| macOS 12+ | python.org installer | `openssl@3` from Homebrew or MacPorts (Apple's `openssl` is LibreSSL and is refused) |
+
+Older systems (Debian 11, Ubuntu 20.04, Apple's built-in Python) lack the floor; `install` says what is missing.
+
+## Install, update, remove
+
+1. Get the release zip and its sha256 from the network owner out of band (he computes it from his own
+   `git archive` of the release tag). Check it before unzipping: Windows `Get-FileHash -Algorithm SHA256 <zip>`,
+   Linux `sha256sum <zip>`, macOS `shasum -a 256 <zip>`. `SHA256SUMS` next to the zip only detects corruption.
+   (Source: `git clone https://github.com/Try-Parser/ai-neural-network.git`.)
+2. From the unzipped tree, as your normal user: Windows `py -3 peernode.py install`; Linux and macOS
+   `python3 peernode.py install` (or `python3.11`). It copies `peernode.py`, `peernode/` and this file into the app
+   folder (Windows `%LOCALAPPDATA%\Programs\peer-node`, Linux `~/.local/share/peer-node/app`, macOS
+   `~/Library/Application Support/peer-node/app`) and prints the next commands. No `PATH`, profile, registry or
+   client setting is changed, and nothing is downloaded.
+3. Update: run the same command from a newer tree. A running listener service is stopped and restarted; the data
+   folder `~/.peer-node` is never touched. Restart open MCP sessions afterwards.
+4. Remove: `peernode.py remove` (it runs `share off` first while sharing, removes the service and the app folder);
+   `--purge-data` also deletes the data folder after you type `yes`, and is refused while `network.key.PRIVATE` or
+   `issued.json` is there (move them to your offline backup first). Remove the MCP client entries by hand.
+
+Below, `peernode.py` means the installed copy: `<python> -I -B <app folder>/peernode.py`.
+
+## Network owner (once)
+
+Keep the network key on a machine you hold, not on a listening or cloud machine (`share` and `serve` refuse there).
+
+```
+peernode.py network init
+```
+
+It asks for a passphrase twice (at least 12 characters; it reaches OpenSSL through stdin only, never a command line)
+and prints the network fingerprint. Give that fingerprint to members out of band (in person, a call). Back up
+`network.key.PRIVATE` (encrypted) and `issued.json` offline: losing them means re-registering every member.
+
+Register a member from its `node.csr` (compare the request fingerprint it shows with the member out of band), and
+send `<name>.crt` and `network.crt` back:
+
+```
+peernode.py network register node.csr --name <member-name>
+```
+
+Names are 1-40 of `a-z`, `0-9` and `-` (not `peer-network`); use names that identify no person or company, because a
+listener shows its certificate to anyone who connects. `issued.json` lists every certificate signed: compare it with
+the members on the status page.
+
+Revoke (the prompt shows the member's last known head; entries up to `--after-seq` stay valid):
+
+```
+peernode.py network revoke <name-or-fingerprint> --after-seq <n>
+```
+
+Re-key a member (rotation, or a stolen key): the member runs `init --name <name> --rotate`; you run
+`network register node.csr --name <name> --replace <old fingerprint> --after-seq <last good seq>`; the member runs
+`join`. Its log continues at its own head + 1. The key machine joins the network as a member that connects outward,
+so `revoke` and `register --replace` push the revocation at once.
+
+## Member
+
+```
+peernode.py init --name <member-name>
+peernode.py join <member-name>.crt network.crt --network-fingerprint <fingerprint from the owner>
+```
+
+`setup.txt` in the data folder repeats what to send to the owner. Then edit `config.json` in `~/.peer-node`:
+`seeds` (one or more listening members, `"host:port"`), `learning_file` (the file `review` Use appends to; choose a
+plain notes file, never a file your assistant reads as instructions such as `CLAUDE.md` or `AGENTS.md`),
+`forbidden_terms` (your terms file, one literal term per line; publishing is off without it) and `follow` (topics,
+empty means all; never sent anywhere).
+
+MCP client (the same command for every client; no config file is edited for you; `init` and `join` print the exact
+lines with your paths):
+
+```
+claude mcp add-json peer-node '{"command": "<python>", "args": ["-I", "-B", "<app>/peernode.py", "mcp"]}'
+
+[mcp_servers.peer-node]        # Codex config.toml
+command = "<python>"
+args = ["-I", "-B", "<app>/peernode.py", "mcp"]
+```
+
+Tools: `ask_peers(query, topics?)` exchanges with up to 8 listening members (5 s) and searches the verified local
+cache; `publish_entry(topic, text)` queues a screened lesson for review (50 a day); `peer_status()` reports counts.
+Daily: `peernode.py review`.
+
+## Listening (optional; a few listeners are enough)
+
+- `local`: `share --mode local --host <private address> --port <port>`. Private addresses only.
+- `public`: forward one router port to the machine (or use a cloud VM), then `share --mode public --host <address>
+  --port <port>`. `0.0.0.0` and `::` are refused.
+- `share` starts the listener service: Windows the `Peer Node Serve` logon task, Linux the systemd user unit
+  `peer-node-serve.service` (run the printed `loginctl enable-linger <user>` to keep it running without a login),
+  macOS the launchd agent `peer-node.serve`. Without a service manager, start `peernode.py serve` yourself.
+- Firewall: `share` prints the step and never runs it. Windows: run the printed `New-NetFirewallRule` in an
+  administrator PowerShell (if Windows shows its own prompt, press Cancel); Linux and cloud: open only the listen
+  port in the host or provider firewall; macOS asks on the first listen.
+- `share --allow <ip-or-cidr>[,...]` puts source ranges into the printed firewall step (stable addresses only).
+- `share off` removes the service, withdraws the address and makes one exchange so the withdrawal spreads.
+
+## A machine in the cloud
+
+A small Linux VM with a public address is a natural listener. Over SSH: copy the release zip and run
+`python3 peernode.py install`; `init`; copy `node.csr` to the key machine and `register` it there; copy `<name>.crt`
+and `network.crt` back; `join`; `share --mode public --host <VM address or DNS name> --port <port>`. Open only that
+port in the provider's firewall and enable its basic DDoS protection. The node needs no assistant login; never put
+the network key on a VM. Watch it with `status` over SSH, or `status --web` through `ssh -L 8787:127.0.0.1:8787 <vm>`
+(the same port on both sides).
+
+## Status
+
+`peernode.py status` prints the report; `status --web [--port N]` serves it on `http://127.0.0.1:8787/` until
+Ctrl+C: this machine (sharing, listener, own head, network fingerprint, forbidden-terms count), members (name,
+certificate fingerprint and serial, registration date, address, state, last exchange, head, received today/total,
+hidden), revoked certificates, waiting counts and listener usage for 48 hours. Loopback only, exact Host and Origin
+checks, read-only, counts only, no form, refreshed on open and on Refresh.
+
+## Content safety
+
+Every lesson is screened when queued, when used and when received. Refused: shapes outside topic `[a-z0-9-]{1,40}`
+and 1-400 characters; hidden or format characters; links, e-mail addresses, IP literals, drive, UNC and home paths,
+internal host names; known secret shapes (private keys, API key prefixes, JWTs, 32+ character random runs); and your
+forbidden terms (literal, case-insensitive, after NFKC). Received lessons that fail are kept as text-less entries so
+chains still verify; `review` shows why, never the text.
+
+## Protection
+
+| Attacker | What stops it |
+| --- | --- |
+| A stranger | No certificate from this network, no handshake; no request byte is read, no subprocess runs |
+| Floods | 4 slots, an absolute 5 s deadline, 10 new connections a minute per source (IPv6 /64), 60 in total; optional firewall allow-list; the provider's DDoS protection for large floods |
+| Malformed input | One JSON line of at most 256 KiB, strict schema, no HTTP on the listener, no shell, no model call during an exchange |
+| A man in the middle | Only `network.crt` is trusted; the certificate must name the member an address claims |
+| A stolen member key | `revoke --after-seq`, relayed first in every exchange; the member re-keys |
+| A malicious member | Can push misleading lessons (inert until Use), read published entries and withhold relays; cannot forge another member's entries, register or revoke anyone, or make another machine run anything |
+| A local process | The status page is loopback only with Host and Origin checks; any local program can read its counts while it runs |
+
+## Resource budget
+
+No timers: `serve` blocks in accept, `mcp` on stdin, `status --web` in accept. Network only on a tool call or an
+incoming exchange; at most 4 OpenSSL calls at once; per author at most 5,000 kept bodies and 200 new entries a day;
+at most 20 members; store about 120 MB at most.
+
+## Known limits
+
+Revocation reaches a member only when it exchanges. Published entries cannot be erased from others' caches. The
+release zip is not code-signed (check the owner's sha256). The member key has no passphrase. The screen catches
+known shapes only: a secret with no known shape that is not in your terms file is caught only by your own review.
+Four-part version strings read as IP addresses and long mixed identifiers as random runs; rewrite such lessons.
+The Windows logon task and macOS agent run `serve` only while you are logged in. A machine removed while offline
+leaves its address entry live until the owner revokes it.

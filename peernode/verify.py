@@ -1,0 +1,148 @@
+"""Receive check per author: one signature on the batch head, then sha256 links back to the cached head.
+
+Only authenticated entries count toward a fork; caps (5,000 bodies, 200 new per author per day, 40 network entries)
+and the revocation rule by seq are applied here. Lessons are screened again; failing ones are stored hidden.
+"""
+import time
+
+from . import store
+from .crypto import NETWORK, PeerError, cert_fingerprint
+from .exchange import MAX_NETWORK, canonical, pem_fingerprint_ok
+
+
+def known_key(app, author, fp, certs):
+    """The public key of a certificate valid for this author, or None. A new certificate is checked once."""
+    row = store.cert(app.db, fp)
+    if row is not None:
+        return row['pubkey'] if row['name'] == author else None
+    pem = certs.get(fp)
+    if not pem or not pem_fingerprint_ok(fp, pem):
+        return None
+    try:
+        fields = app.tool.check_cert(app.network_pem, pem)
+        if fields['name'] != author:
+            return None
+        revoked = store.revoked(app.db)
+        others = [r['fp'] for r in app.db.execute('SELECT fp FROM certs WHERE name=? AND fp<>?', (author, fp))]
+        if fp not in revoked and any(other not in revoked for other in others):
+            return None   # A second certificate for a known name waits for the revoke of the first.
+        key = app.tool.public_key(pem)
+    except PeerError:
+        return None
+    store.save_cert(app.db, fp, fields, pem, key, app.clock())
+    return key
+
+
+def _fork_or_new(app, author, items):
+    """(fresh items, forked) against the cached head; a gap above the head yields nothing."""
+    top, top_hash = store.head(app.db, author)
+    fresh, forked = [], False
+    for item in items:
+        if item[1] <= top:
+            row = app.db.execute('SELECT hash FROM entries WHERE author=? AND seq=?', (author, item[1])).fetchone()
+            forked = forked or (row is not None and row['hash'] != item[2])
+        else:
+            fresh.append(item)
+    if fresh and fresh[0][1] == top + 1 and fresh[0][3] != top_hash:
+        forked = True
+    if fresh and fresh[0][1] != top + 1:
+        fresh = []
+    return fresh, forked, top
+
+
+def _screened(app, entry):
+    """(body, hidden, reason): a lesson failing the screen is stored hidden with the rule's name, never its text."""
+    if entry is None:
+        return None, True, None   # A text-less stub from a relay.
+    body = {key: value for key, value in entry.items() if key not in ('v', 'node', 'seq', 'prev', 'kind')}
+    if entry['kind'] != 'lesson':
+        return body, False, None
+    reason = 'no screen' if app.screen is None else app.screen.reason(entry['topic'], entry['text'])
+    if reason is None and app.screen.clean(entry['topic'], entry['text']) != entry['text']:
+        reason = 'whitespace'
+    if reason is not None:
+        return None, True, reason   # Stored hidden: the chain is accepted, the text is not kept.
+    return body, False, None
+
+
+def accept_batch(app, author, items, certs):
+    """Store one author's verified batch; returns how many entries were stored."""
+    for earlier, later in zip(items, items[1:]):
+        if later[1] != earlier[1] + 1 or later[3] != earlier[2]:
+            return 0
+    db, now = app.db, app.clock()
+    with store.transaction(db):
+        fresh, forked, top = _fork_or_new(app, author, items)
+        if not fresh and not forked:
+            return 0
+        head = items[-1]
+        if head[4] is None or head[5] is None:
+            return 0
+        if author == NETWORK:
+            key, fp = app.network_key(), app.network_fp
+        else:
+            fp = head[6]
+            key = known_key(app, author, fp, certs)
+            after = store.revoked(db).get(fp)
+            if key is None or (after is not None and head[1] > after):
+                return 0
+        if not app.tool.verify(key, canonical(head[4]), head[5]):
+            return 0
+        if forked:
+            store.set_state(db, author, 'forked')
+            return 0
+        if author == NETWORK:
+            if top + len(fresh) > MAX_NETWORK:
+                return 0
+        elif store.new_today(db, author, now) + len(fresh) > store.DAILY_NEW:
+            store.set_state(db, author, 'flooding')
+            return 0
+        for item in fresh:
+            body, hidden, reason = _screened(app, item[4])
+            kind = item[4]['kind'] if item[4] is not None else 'stub'
+            # Other signatures are kept unverified for relaying; whoever relies on one verifies it first.
+            store.insert(db, author, item[1], item[2], item[3], kind, body, item[5], item[6] or fp, fp, hidden, now,
+                         reason)
+            if author == NETWORK:
+                store.apply_revocation(db, item[4]['fingerprint'], item[4]['after_seq'], now, app.own)
+        if author != NETWORK:
+            store.count_new(db, author, len(fresh), now)
+            store.cap_bodies(db, author)
+        return len(fresh)
+
+
+class Applier:
+    """Applies one received message: network chain first, then the caller or callee check, then member entries."""
+
+    def __init__(self, db, tool, network_pem, own_name, screen=None, clock=time.time):
+        self.db, self.tool, self.network_pem, self.own = db, tool, network_pem, own_name
+        self.screen, self.clock = screen, clock
+        self.network_fp = cert_fingerprint(network_pem)
+        self._network_key = None
+
+    def network_key(self):
+        if self._network_key is None:
+            self._network_key = self.tool.public_key(self.network_pem)
+        return self._network_key
+
+    def groups(self, entries):
+        result = {}
+        for item in entries:
+            result.setdefault(item[0], []).append(item)
+        for author in result:
+            result[author].sort(key=lambda item: item[1])
+        return result
+
+    def apply_network(self, items):
+        if items:
+            accept_batch(self, NETWORK, items, {})
+
+    def apply_members(self, groups, certs, sender=None):
+        stored = 0
+        for author, items in groups.items():
+            if author in (NETWORK, self.own):
+                continue
+            if sender is not None and author != sender:
+                continue   # A pushed member entry must come from the TLS-authenticated caller.
+            stored += accept_batch(self, author, items, certs)
+        return stored

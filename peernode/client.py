@@ -1,0 +1,164 @@
+"""Caller side: discovery (seeds, most recently successful, untried; at most 8) and the outward exchange.
+
+A `local` address is tried only inside the caller's own subnets (same IPv4 /24 or IPv6 /64). A seed may be any
+registered member; a learned address must present a certificate whose CN equals the member that published it.
+One absolute 5 s deadline covers every network step of a call; entries are verified afterwards, one peer at a time.
+"""
+from contextlib import closing
+import ipaddress
+import json
+import socket
+import ssl
+import threading
+import time
+
+from . import exchange, store
+from .crypto import NETWORK, PeerError
+from .tls import client_context, handshake, peer_identity, read_line, write_all
+
+MAX_PEERS = 8
+DEADLINE = 5.0
+
+
+def own_addresses():
+    found = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            found.add(info[4][0].split('%')[0])
+    except OSError:
+        pass
+    return found
+
+
+def same_subnet(host, mine):
+    try:
+        target = ipaddress.ip_address(socket.getaddrinfo(host, None)[0][4][0].split('%')[0])
+    except (OSError, ValueError, IndexError):
+        return False
+    prefix = 24 if target.version == 4 else 64
+    network = ipaddress.ip_network('%s/%d' % (target, prefix), strict=False)
+    for address in mine:
+        try:
+            if ipaddress.ip_address(address) in network:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def parse_seed(text):
+    host, _, port = str(text).rpartition(':')
+    host = host.strip('[]')
+    if not host or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise PeerError('A seed is host:port.')
+    return host, int(port)
+
+
+def candidates(node, db, mine=None):
+    """(host, port, expected name or None) in order: seeds, most recently successful, untried; at most 8."""
+    mine = own_addresses() if mine is None else mine
+    chosen, seen = [], set()
+    for seed in node.config.get('seeds', []):
+        host, port = parse_seed(seed)
+        if (host, port) not in seen:
+            chosen.append((host, port, None))
+            seen.add((host, port))
+    revoked_names = {row['name'] for row in db.execute(
+        'SELECT name FROM certs WHERE fp IN (SELECT fp FROM revocations)')}
+    last_ok = {row['name']: row['last_ok'] or 0 for row in db.execute('SELECT name, last_ok FROM peers')}
+    learned = []
+    for name, address in store.addresses(db).items():
+        if name == node.name or name in revoked_names or (address['host'], address['port']) in seen:
+            continue
+        if address['mode'] == 'local' and not same_subnet(address['host'], mine):
+            continue
+        learned.append((-last_ok.get(name, 0), name, address))
+    for _, name, address in sorted(learned, key=lambda item: (item[0], item[1])):
+        chosen.append((address['host'], address['port'], name))
+    return chosen[:MAX_PEERS]
+
+
+def request_for(node, name):
+    """The caller's line: network chain, then this machine's own published entries, above what `name` reported."""
+    with closing(store.connect(node.folder / 'peer.sqlite3')) as db:
+        reported = store.peer_have(db, name)
+        entries, certs = exchange.outgoing(db, reported, [NETWORK, node.name])
+        message = {'v': 1, 'to': name, 'have': store.have(db), 'entries': entries, 'certs': certs}
+    return json.dumps(message, separators=(',', ':')).encode('ascii') + b'\n'
+
+
+def talk(node, context, target, deadline, revoked):
+    """One exchange's network part; returns (name, fp, answer line) or raises."""
+    host, port, expected = target
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError()
+    raw = socket.create_connection((host, port), timeout=remaining)
+    raw.setblocking(False)
+    tls = context.wrap_socket(raw, do_handshake_on_connect=False)
+    try:
+        handshake(tls, deadline)
+        who = peer_identity(tls, revoked)
+        if who is None or (expected is not None and who[0] != expected) or who[0] == node.name:
+            raise PeerError('refused')
+        write_all(tls, request_for(node, who[0]), deadline)
+        line = read_line(tls, deadline)
+        if line is None:
+            raise PeerError('no answer')
+        return who[0], who[1], line
+    finally:
+        tls.close()
+
+
+def ask(node, screen=None, mine=None, deadline_seconds=DEADLINE):
+    """Exchange with up to 8 listening members; returns {'contacted': [...], 'offline': [...], 'stored': n}."""
+    node.require_member()
+    db = node.open()
+    with closing(db):
+        targets = candidates(node, db, mine)
+        revoked = store.revoked(db)
+    context, deadline = client_context(node), time.monotonic() + deadline_seconds
+    results = [None] * len(targets)
+
+    def run(index):
+        try:
+            results[index] = talk(node, context, targets[index], deadline, revoked)
+        except (OSError, TimeoutError, ssl.SSLError, PeerError, ValueError):
+            results[index] = None
+
+    threads = [threading.Thread(target=run, args=(index,), daemon=True) for index in range(len(targets))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()) + 0.5)
+    summary = {'contacted': [], 'offline': [], 'stored': 0}
+    with closing(node.open()) as db:
+        for target, outcome in zip(targets, results):
+            label = target[2] or '%s:%d' % (target[0], target[1])
+            if outcome is None:
+                summary['offline'].append(label)
+                if target[2]:
+                    with store.transaction(db):
+                        store.record_peer(db, target[2], ok=False)
+                continue
+            summary['stored'] += absorb(node, db, outcome, screen)
+            summary['contacted'].append(outcome[0])
+    return summary
+
+
+def absorb(node, db, outcome, screen):
+    """Caller: network chain first, re-check the callee, then the member entries it relayed."""
+    name, fp, line = outcome
+    message = exchange.parse_message(line, request=False)
+    if message is None:
+        return 0
+    app = node.applier(db, screen)
+    groups = app.groups(message['entries'])
+    app.apply_network(groups.pop(NETWORK, []))
+    if fp in store.revoked(db):
+        return 0
+    stored = app.apply_members(groups, message['certs'])
+    with store.transaction(db):
+        store.record_peer(db, name, message['have'])
+    return stored
+
