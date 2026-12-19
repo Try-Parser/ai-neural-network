@@ -56,8 +56,26 @@ class ServerTests(unittest.TestCase):
         listener = fixture.listen(self, self.hub, fixture.Screenless())
         fixture.lesson(self.alice, 'Should not arrive.')
         fixture.seeds(self.alice, listener)
-        self.assertEqual(client.ask(self.alice, fixture.Screenless())['contacted'], [])
+        with patch('peernode.server.respond', wraps=server.respond) as respond:
+            self.assertEqual(client.ask(self.alice, fixture.Screenless())['contacted'], [])
+            time.sleep(0.3)
+        respond.assert_not_called()   # Refused by the TLS identity check, before any line is read.
         self.assertEqual(fixture.rows(self.hub, 'alice'), [])
+
+    def test_a_caller_revoked_by_the_chain_it_pushes_gets_no_answer(self):
+        keyholder = self.net.owner_member()
+        with closing(keyholder.open()) as db:
+            keyholder.append_network(db, cert_fingerprint(self.alice.own_pem()), 0, fixture.PASSPHRASE)
+        fixture.deliver(keyholder, self.alice, authors=['peer-network'])
+        bob = self.net.member('bob')
+        fixture.lesson(bob, 'A lesson the hub would relay.')
+        fixture.deliver(bob, self.hub)
+        listener = fixture.listen(self, self.hub, fixture.Screenless())
+        fixture.seeds(self.alice, listener)
+        self.assertEqual(client.ask(self.alice, fixture.Screenless())['contacted'], [])
+        self.assertEqual(fixture.rows(self.alice, 'bob'), [])
+        with closing(self.hub.open()) as db:
+            self.assertIn(cert_fingerprint(self.alice.own_pem()), store.revoked(db))
 
     def test_a_one_byte_per_second_client_loses_its_slot_at_the_deadline(self):
         listener = fixture.listen(self, self.hub, fixture.Screenless(), deadline=2.0)

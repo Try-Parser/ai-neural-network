@@ -85,6 +85,31 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT value FROM meta WHERE key='format'").fetchone()[0], str(store.FORMAT))
             self.assertEqual(db.execute('SELECT COUNT(*) FROM entries').fetchone()[0], 1)
 
+    def test_a_newer_format_is_refused_inside_a_write_transaction(self):
+        alice = self.net.member('alice')
+        with closing(alice.open()) as db:
+            with closing(sqlite3.connect(alice.folder / nodes.STORE)) as other:
+                other.execute("UPDATE meta SET value=? WHERE key='format'", (str(store.FORMAT + 1),))
+                other.commit()
+            with self.assertRaises(store.StoreError):
+                with store.transaction(db):
+                    db.execute("INSERT INTO meta(key, value) VALUES('written', 'yes')")
+            self.assertFalse(db.in_transaction)
+            self.assertIsNone(db.execute("SELECT value FROM meta WHERE key='written'").fetchone())
+
+    def test_a_revoke_drops_only_entries_its_certificate_verified(self):
+        bob = self.net.member('bob')
+        old, new = 'a' * 64, 'b' * 64
+        with closing(bob.open()) as db, store.transaction(db):
+            prev = store.ZERO
+            for seq, batch_fp in ((1, new), (2, new), (3, old), (4, old)):
+                digest = '%064x' % seq
+                store.insert(db, 'alice', seq, digest, prev, 'lesson', {'topic': 'testing', 'text': 'x'}, None,
+                             batch_fp, batch_fp, False, time.time())
+                prev = digest
+            store.apply_revocation(db, old, 1, time.time())
+        self.assertEqual([(row['seq'], row['batch_fp']) for row in fixture.rows(bob, 'alice')], [(1, new), (2, new)])
+
     def test_rotation_after_theft_continues_at_own_head_and_drops_the_thief(self):
         keyholder = self.net.owner_member()
         alice, bob = self.net.member('alice'), self.net.member('bob')

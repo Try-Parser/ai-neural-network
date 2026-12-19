@@ -60,6 +60,20 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(len(client.candidates(self.bob, db, set())), client.MAX_PEERS)
         self.assertEqual(client.MAX_PEERS, 8)
 
+    def test_a_callee_revoked_by_the_chain_it_answers_is_dropped(self):
+        keyholder = self.net.owner_member()
+        with closing(keyholder.open()) as db:
+            keyholder.append_network(db, cert_fingerprint(self.hub.own_pem()), 0, fixture.PASSPHRASE)
+        fixture.deliver(keyholder, self.hub, authors=['peer-network'])
+        fixture.lesson(self.alice, 'A lesson the revoked hub relays.')
+        fixture.deliver(self.alice, self.hub)
+        hub = fixture.listen(self, self.hub, fixture.Screenless())
+        fixture.seeds(self.bob, hub)
+        self.assertEqual(client.ask(self.bob, fixture.Screenless())['stored'], 0)
+        self.assertEqual(fixture.rows(self.bob, 'alice'), [])
+        with closing(self.bob.open()) as db:
+            self.assertIn(cert_fingerprint(self.hub.own_pem()), store.revoked(db))
+
     def test_a_revoked_member_is_not_contacted(self):
         self.share(self.alice, '127.0.0.1', 7999)
         fixture.deliver(self.alice, self.bob)
