@@ -168,11 +168,16 @@ def mark_forked(db, author, common):
                (common, common, author))
 
 
-def reset_fork(db, author):
-    """Drop the cached entries above the last common seq (all of them when it is unknown) and clear the fork."""
+def reset_fork(db, author, now):
+    """Drop the cached entries above the last common seq (all of them when it is unknown) and clear the fork.
+
+    The day's counters restart at the entries kept, as if they all arrived today, so the refetch gets the first-sync
+    allowance (MAX_BODIES) instead of DAILY_NEW. Only the owner resets, through `review`."""
     row = author_row(db, author)
     db.execute('DELETE FROM entries WHERE author=? AND seq>?', (author, row['common'] or 0))
-    db.execute("UPDATE authors SET state='ok', common=NULL WHERE author=?", (author,))
+    kept = db.execute('SELECT COUNT(*) FROM entries WHERE author=?', (author,)).fetchone()[0]
+    db.execute("UPDATE authors SET state='ok', common=NULL, day=?, today=?, total=? WHERE author=?",
+               (day(now), kept, kept, author))
 
 
 def count_new(db, author, count, now):

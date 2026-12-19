@@ -7,7 +7,7 @@ import time
 import unittest
 
 import peer_fixture as fixture
-from peernode import client, exchange, identity, node as nodes, store
+from peernode import client, exchange, identity, node as nodes, review, store
 from peernode.tools import Tools
 from peernode.crypto import cert_fingerprint
 
@@ -49,6 +49,24 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(len(fixture.rows(bob, 'alice')), 401)
         with closing(bob.open()) as db:
             self.assertEqual(db.execute("SELECT state FROM authors WHERE author='alice'").fetchone()[0], 'flooding')
+
+    def test_after_a_full_fork_reset_a_1000_entry_history_is_accepted_in_one_day(self):
+        alice, bob = self.net.member('alice'), self.net.member('bob')
+        for number in range(2):
+            fixture.lesson(alice, 'Early lesson %d.' % number)
+        self.assertEqual(fixture.deliver(alice, bob), 2)
+        with closing(bob.open()) as db, store.transaction(db):
+            db.execute("UPDATE authors SET day='2000-01-01' WHERE author='alice'")   # The first sync was another day.
+            store.mark_forked(db, 'alice', 0)
+        answers = lambda prompt: 'y' if 'fetch again' in prompt else 's'
+        done = review.review(bob, fixture.Screenless(), read=answers, write=lambda *a: None, terminal=True)
+        self.assertEqual((done['reset'], fixture.rows(bob, 'alice')), (1, []))
+        for number in range(998):
+            fixture.lesson(alice, 'Refetched lesson %d.' % number)
+        stored = sum(fixture.deliver(alice, bob) for _ in range(5))   # At most 200 entries per exchange.
+        self.assertEqual(stored, 1000)
+        with closing(bob.open()) as db:
+            self.assertEqual(db.execute("SELECT state FROM authors WHERE author='alice'").fetchone()[0], 'ok')
 
     def test_format_version_older_migrates_newer_refuses_nothing_lost(self):
         alice = self.net.member('alice')

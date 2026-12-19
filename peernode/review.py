@@ -81,7 +81,7 @@ def review(node, screen, read=input, write=print, terminal=None):
             write('\n%s shows two different histories (a fork).' % row['author'])
             if read('Drop its cached entries above the last common one and fetch again? [y/N]: ').strip().lower() == 'y':
                 with store.transaction(db):
-                    store.reset_fork(db, row['author'])
+                    store.reset_fork(db, row['author'], time.time())
                 done['reset'] += 1
     return done
 
