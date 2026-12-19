@@ -8,8 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import peer_fixture  # noqa: F401  (puts the repository on sys.path)
 from peernode import install, lock
-from peernode.crypto import PeerError, find_openssl, floor_check
+from peernode.crypto import PeerError, find_openssl, floor_check, where_to_get
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -81,6 +82,7 @@ class InstallTests(unittest.TestCase):
                     install.install(ROOT, self.data, target=self.target, service=FakeService(self.events),
                                     finder=lambda: find_openssl([sys.executable], run=fake), out=lambda *a, **k: None)
                 self.assertIn(version.split()[0] + ' ' + version.split()[1], str(caught.exception))
+                self.assertIn('Install', str(caught.exception))   # Where to get it for this system.
                 self.assertFalse(self.target.exists())
 
     def test_a_second_run_updates_in_place_and_leaves_the_data_folder_byte_identical(self):
@@ -179,6 +181,14 @@ class InstallTests(unittest.TestCase):
 
 
 class AppFolderTests(unittest.TestCase):
+    def test_each_missing_piece_names_where_to_get_it_per_system(self):
+        for platform in ('win32', 'darwin', 'linux'):
+            for piece in ('python', 'openssl'):
+                with self.subTest(platform=platform, piece=piece):
+                    self.assertTrue(where_to_get(piece, platform))
+        self.assertIn('Git for Windows', where_to_get('openssl', 'win32'))
+        self.assertIn('Homebrew', where_to_get('openssl', 'darwin'))
+
     def test_per_os_app_folders(self):
         home = Path('/home/someone')
         self.assertEqual(install.app_folder('linux', home), home / '.local/share/peer-node/app')

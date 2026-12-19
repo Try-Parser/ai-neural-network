@@ -58,8 +58,19 @@ def floor_check(version=None, ssl_version=None):
     ssl_info = ssl.OPENSSL_VERSION_INFO if ssl_version is None else ssl_version[1]
     ssl_name = ssl.OPENSSL_VERSION if ssl_version is None else ssl_version[0]
     if tuple(version[:2]) < (3, 11) or not ssl_name.startswith('OpenSSL ') or tuple(ssl_info[:3]) < (1, 1, 1):
-        raise PeerError('Needs Python 3.11+ with ssl on OpenSSL 1.1.1+; found Python %d.%d with %s.'
-                        % (version[0], version[1], ssl_name))
+        raise PeerError('Needs Python 3.11+ with ssl on OpenSSL 1.1.1+; found Python %d.%d with %s. %s'
+                        % (version[0], version[1], ssl_name, where_to_get('python')))
+
+
+def where_to_get(piece, platform=sys.platform):
+    """Where to get a missing piece on this system (docs/README.md has the table)."""
+    hints = {('python', 'win32'): 'Get it from python.org (per-user install, no admin).',
+             ('python', 'darwin'): 'Get it from python.org (Apple\'s python3 is too old).',
+             ('python', 'linux'): 'Install python3 (3.11 or later) from your distribution.',
+             ('openssl', 'win32'): 'Install Git for Windows (it ships one) or put an OpenSSL 3 build on PATH.',
+             ('openssl', 'darwin'): 'Install openssl@3 with Homebrew or MacPorts (Apple\'s openssl is refused).',
+             ('openssl', 'linux'): 'Install the openssl package from your distribution.'}
+    return hints[piece, platform if platform in ('win32', 'darwin') else 'linux']
 
 
 def cli_version_ok(text):
@@ -94,9 +105,9 @@ def find_openssl(candidates=None, run=subprocess.run):
             return str(Path(path).resolve())
         seen.append(text or 'unreadable')
     if seen:
-        raise PeerError('The OpenSSL command line found is %s; version 3.0 or later is needed (not LibreSSL).'
-                        % seen[0])
-    raise PeerError('The OpenSSL command line (3.0 or later) was not found; see docs/README.md for your system.')
+        raise PeerError('The OpenSSL command line found is %s; version 3.0 or later is needed (not LibreSSL). %s'
+                        % (seen[0], where_to_get('openssl')))
+    raise PeerError('The OpenSSL command line (3.0 or later) was not found. ' + where_to_get('openssl'))
 
 
 class OpenSSL:
