@@ -1,7 +1,9 @@
-"""The exchange: one JSON line each way, network chain first, head-only verification.
+"""The exchange: one JSON line each way, network chain first, head-only verification; and the prompt request.
 
 Wire entry: {"entry": {v, node, seq, prev, kind, ...}, "sig": base64, "fp": sha256} (sig and fp wherever the sender
 holds them; the receiver verifies only the batch head) or {"stub": {node, seq, hash, prev}} for a text-less entry.
+Every request and answer carries the sender's own offer {state, until} (never relayed). A delegated prompt is a second
+request shape {v, to, kind: "prompt", text} on its own connection; the host answers JSON lines (section 18.5).
 """
 import hashlib
 import json
@@ -17,6 +19,10 @@ HEX = re.compile(r'[0-9a-f]{64}')
 HOST = re.compile(r'[A-Za-z0-9][A-Za-z0-9.:-]{0,252}')
 SIG = re.compile(r'[A-Za-z0-9+/=]{40,200}')
 TOPIC = re.compile(r'[a-z0-9-]{1,40}')
+MAX_PROMPT_LINE = 64 * 1024
+MAX_TEXT_LINE = 8 * 1024
+OFFER_STATES = ('open', 'limited', 'off')
+DONE_STATES = ('ok', 'stopped', 'failed', 'limited', 'busy', 'off')
 
 
 def canonical(entry):
@@ -82,16 +88,34 @@ def parse_wire(item):
     return entry['node'], entry['seq'], digest(entry), entry['prev'], entry, sig, fp
 
 
-def parse_message(line, request):
-    """The decoded message or None. request: {v, to, have, entries, certs}; answer: {have, entries, certs}."""
-    if len(line) > MAX_LINE:
+def valid_offer(offer):
+    """A sender's offer about itself only: {state, until}; it names no member, so it cannot speak for another."""
+    return (isinstance(offer, dict) and set(offer) == {'state', 'until'} and offer['state'] in OFFER_STATES
+            and _int(offer['until'], 0, 10 ** 11))
+
+
+def _json(line, limit):
+    if len(line) > limit:
         return None
     try:
-        message = json.loads(line.decode('utf-8'))
+        return json.loads(line.decode('utf-8'))
     except (UnicodeDecodeError, ValueError, RecursionError):
         return None
-    keys = {'v', 'to', 'have', 'entries', 'certs'} if request else {'have', 'entries', 'certs'}
+
+
+def parse_message(line, request):
+    """The decoded message or None. request: {v, to, have, entries, certs, offer} or the prompt shape
+    {v, to, kind, text} (at most 64 KiB); answer: {have, entries, certs, offer}."""
+    message = _json(line, MAX_LINE)
+    if request and isinstance(message, dict) and message.get('kind') == 'prompt':
+        if (len(line) > MAX_PROMPT_LINE or set(message) != {'v', 'to', 'kind', 'text'} or message['v'] != 1
+                or not _author(message['to']) or not isinstance(message['text'], str) or not message['text']):
+            return None
+        return message
+    keys = {'v', 'to', 'have', 'entries', 'certs', 'offer'} if request else {'have', 'entries', 'certs', 'offer'}
     if not isinstance(message, dict) or set(message) != keys or (request and (message['v'] != 1 or not _author(message['to']))):
+        return None
+    if not valid_offer(message['offer']):
         return None
     have, entries, certs = message['have'], message['entries'], message['certs']
     if (not isinstance(have, dict) or len(have) > 64 or not all(_author(k) and _int(v, 0, 10 ** 9) for k, v in have.items())
@@ -104,6 +128,19 @@ def parse_message(line, request):
         return None
     message['entries'] = parsed
     return message
+
+
+def parse_prompt_line(line):
+    """One line of a host's prompt answer: {t: text, d} (at most 8 KiB) or {t: done, status, offer}; else None."""
+    item = _json(line, MAX_TEXT_LINE * 2)
+    if not isinstance(item, dict):
+        return None
+    if set(item) == {'t', 'd'} and item['t'] == 'text' and isinstance(item['d'], str) and len(item['d']) <= MAX_TEXT_LINE:
+        return item
+    if set(item) == {'t', 'status', 'offer'} and item['t'] == 'done' and item['status'] in DONE_STATES \
+            and valid_offer(item['offer']):
+        return item
+    return None
 
 
 def wire(row, signed):

@@ -5,6 +5,7 @@ Install:       install | remove [--purge-data]
 Member:        init --name N [--rotate] | join N.crt network.crt --network-fingerprint F
                share --mode local|public --host H --port P [--allow RANGES] | share off
                serve | mcp | review | status [--web [--port N]]
+Chat:          assistant claude|none | accept on [--daily N] | accept off | chat [--port N]
 Network owner: network init [--on-listening-machine] | network register node.csr --name N [--replace F --after-seq S]
                network revoke <name|fingerprint> --after-seq S
 """
@@ -18,13 +19,18 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script folder from sys.path.
 
-from peernode import client, identity, install, lock, node as nodes, server, status, store, tools, web  # noqa: E402
+from peernode import (assistant, chat, client, identity, install, lock, node as nodes, server, status,  # noqa: E402
+                      store, tools, web)
 from peernode.crypto import PeerError, find_openssl, floor_check, normal_fingerprint  # noqa: E402
 from peernode.review import review  # noqa: E402
 from peernode.screen import Screen  # noqa: E402
 from peernode.service import EXIT_KEY_MACHINE, LAUNCHD_FLAG, Service, allow_ranges  # noqa: E402
 
 SCRIPT = Path(__file__).resolve()
+PAID_CREDITS_WARNING = ('Warning: a plan with paid usage credits never reports a usage limit while the credits last, '
+                        'so delegated prompts can spend your money up to your spend limit (R68).')
+IDENTITY_WARNING = ('Warning: askers can learn this machine\'s assistant account e-mail address, its user name and its '
+                    'home folder path from the answers (R70, R71).')
 
 
 def mcp_lines(python=None):
@@ -188,7 +194,7 @@ def cmd_serve(args):
         with closing(member.open()):
             pass   # Migrates the store before the slots open it.
         listener = server.Server(member, server.listen_address(share['mode'], share['host'], share['port']),
-                                 share['port'], lambda: Screen(member.config))
+                                 share['port'], lambda: Screen(member.config), script=SCRIPT)
         listener.bind()
         print('Serving %s on %s:%d' % (member.name, listener.host, listener.port), flush=True)
         try:
@@ -200,7 +206,47 @@ def cmd_serve(args):
 def cmd_mcp(args):
     member = nodes.Node(args.folder)
     protocol, sys.stdout = sys.stdout.buffer, sys.stderr   # A stray print can never corrupt the protocol stream.
-    return tools.main(member, lambda: Screen(member.config), stdout=protocol)
+    return tools.main(member, lambda: Screen(member.config), stdout=protocol, chat=args.chat,
+                      exchange=not args.no_exchange)
+
+
+def cmd_assistant(args):
+    config = nodes.read_config(args.folder)
+    if args.kind == 'none':
+        config['assistant'] = {'kind': 'none'}
+        nodes.write_config(args.folder, config)
+        print('Assistant: none. The chat page offers shared-knowledge search and members; no model runs here.')
+        return
+    try:
+        config['assistant'] = assistant.pin()
+    except assistant.AssistantError as error:
+        raise PeerError(str(error)) from None
+    nodes.write_config(args.folder, config)
+    print('Assistant: Claude Code %(version)s at %(path)s' % config['assistant'])
+
+
+def cmd_accept(args):
+    config = nodes.read_config(args.folder)
+    if args.state == 'off':
+        config['accept'] = dict(config.get('accept') or {}, on=False)
+        nodes.write_config(args.folder, config)
+        print('Delegated prompts: off.')
+        return
+    if (config.get('assistant') or {}).get('kind') != 'claude':
+        raise PeerError('Run assistant claude first: delegated prompts are answered by this machine\'s Claude Code.')
+    if not 1 <= args.daily <= 500:
+        raise PeerError('--daily is 1 to 500.')
+    if not config.get('share'):
+        print('Note: only a listening machine (share) can receive prompts; this one connects outward only.')
+    print(PAID_CREDITS_WARNING)
+    print(IDENTITY_WARNING)
+    config['accept'] = {'on': True, 'daily': args.daily}
+    nodes.write_config(args.folder, config)
+    print('Delegated prompts: on, at most %d a day; serve reads the switch at each prompt.' % args.daily)
+
+
+def cmd_chat(args):
+    return chat.serve(args.folder, args.port, SCRIPT)
 
 
 def cmd_review(args):
@@ -266,10 +312,24 @@ def parser():
     item.add_argument('--web', action='store_true')
     item.add_argument('--port', type=int, default=8787)
     item.set_defaults(run=cmd_status)
+    item = sub.add_parser('assistant')
+    item.add_argument('kind', choices=('claude', 'none'))
+    item.set_defaults(run=cmd_assistant)
+    item = sub.add_parser('accept')
+    item.add_argument('state', choices=('on', 'off'))
+    item.add_argument('--daily', type=int, default=20)
+    item.set_defaults(run=cmd_accept)
+    item = sub.add_parser('chat')
+    item.add_argument('--port', type=int, default=8788)
+    item.set_defaults(run=cmd_chat)
+    item = sub.add_parser('mcp')
+    item.add_argument('--chat', action='store_true', help=argparse.SUPPRESS)
+    item.add_argument('--no-exchange', action='store_true', help=argparse.SUPPRESS)
+    item.set_defaults(run=cmd_mcp)
     item = sub.add_parser('remove')
     item.add_argument('--purge-data', action='store_true')
     item.set_defaults(run=cmd_remove)
-    for name, run in (('serve', cmd_serve), ('mcp', cmd_mcp), ('review', cmd_review), ('install', cmd_install)):
+    for name, run in (('serve', cmd_serve), ('review', cmd_review), ('install', cmd_install)):
         sub.add_parser(name).set_defaults(run=run)
     return top
 

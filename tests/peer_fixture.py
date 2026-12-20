@@ -14,6 +14,7 @@ from peernode import exchange, identity, node as nodes, server, store   # noqa: 
 from peernode.crypto import OpenSSL, find_openssl   # noqa: E402
 
 PASSPHRASE = 'correct horse battery staple'
+OFF = {'state': 'off', 'until': 0}
 TERMS = 'examplecorp\nsecret-project-name\n'
 
 
@@ -85,7 +86,7 @@ def deliver(source, target, screen=None, sender=None, authors=None):
         heads = store.have(db)
     with closing(source.open()) as db:
         entries, certs = exchange.outgoing(db, heads, authors or exchange.relay_authors(db, exclude={target.name}))
-    line = json.dumps({'have': {}, 'entries': entries, 'certs': certs}).encode()
+    line = json.dumps({'have': {}, 'entries': entries, 'certs': certs, 'offer': OFF}).encode()
     message = exchange.parse_message(line, request=False)
     assert message is not None
     with closing(target.open()) as db:

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Peer node chat</title>
+  <link rel="stylesheet" href="chat.css">
+  <script src="chat.js" defer></script>
+</head>
+<body>
+  <div class="chat">
+    <aside class="side" aria-labelledby="side-title">
+      <p class="crumb">Peer node</p>
+      <h2 id="side-title" class="label">Chats</h2>
+      <button type="button" id="new-chat" class="btn btn-primary">New chat</button>
+      <ul id="sessions" class="sessions"></ul>
+      <p class="side-note">Chats stay on this machine only.</p>
+    </aside>
+
+    <main class="main" aria-labelledby="chat-title">
+      <header class="head">
+        <h1 id="chat-title">New chat</h1>
+        <div class="pick">
+          <label for="target" class="label">Who answers</label>
+          <select id="target"></select>
+          <button type="button" id="refresh" class="btn">Refresh</button>
+        </div>
+      </header>
+      <p id="notice" class="notice" role="alert" hidden></p>
+      <section id="messages" class="messages" aria-label="Conversation">
+        <p id="empty" class="empty">Ask this machine's assistant, search what other machines shared, or pick a member
+          that takes prompts. The answer streams in as it is written.</p>
+      </section>
+      <form id="composer" class="composer">
+        <label for="prompt" class="label">Prompt</label>
+        <textarea id="prompt" rows="3" maxlength="8000" aria-describedby="prompt-help"></textarea>
+        <div class="composer-row">
+          <p id="prompt-help" class="help">Enter sends, Shift+Enter starts a new line. <span id="count">0</span> / 8000</p>
+          <button type="submit" id="send" class="btn btn-primary">Send</button>
+        </div>
+      </form>
+      <p id="live" class="sr-only" role="status" aria-live="polite"></p>
+    </main>
+  </div>
+
+  <dialog id="confirm" class="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title" class="dialog-title"></h2>
+    <p id="confirm-text" class="dialog-text"></p>
+    <div class="dialog-actions">
+      <button type="button" id="confirm-cancel" class="btn">Cancel</button>
+      <button type="button" id="confirm-ok" class="btn btn-primary"></button>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,6 +1,7 @@
 """The read-only status report shared by `status`, `status --web` and the peer_status tool.
 
-Counts and identities only: never lesson text, keys, passphrases or stranger addresses; the store is opened read-only.
+Counts and identities only: never lesson text, prompt or answer text, keys, passphrases or stranger addresses; the
+store is opened read-only.
 """
 from contextlib import closing
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 import sqlite3
 import time
 
+from . import store
 from .crypto import NETWORK
 from .screen import load_terms
 
@@ -47,6 +49,19 @@ def _state(row, author, revoked_names, peer):
     return 'ok'
 
 
+def _prompts(db, config, now):
+    """Assistant kind, the accept switch, the own offer and prompts served today (format 4 stores only)."""
+    accept = config.get('accept') or {}
+    part = {'assistant': (config.get('assistant') or {}).get('kind') or 'none', 'accept': bool(accept.get('on')),
+            'dailyCap': int(accept.get('daily', 20)), 'offer': {'state': 'off', 'until': 0}, 'servedToday': 0,
+            'servedByMember': {}}
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='prompt_usage'").fetchone():
+        return part, {}
+    served = store.served_today(db, now)
+    part.update(offer=store.own_offer(db, config, now), servedToday=sum(served.values()), servedByMember=served)
+    return part, store.offers(db, now)
+
+
 def report(folder, now=None):
     now = time.time() if now is None else now
     folder = Path(folder)
@@ -73,6 +88,7 @@ def _report(db, folder, config, now):
         addresses[row['author']] = json.loads(row['body']) if row['body'] else None
     hidden = {row['author']: row['n'] for row in db.execute(
         'SELECT author, COUNT(*) AS n FROM entries WHERE hidden=1 GROUP BY author')}
+    prompts, offers = _prompts(db, config, now)
     members = []
     for cert in certs:
         if cert['name'] == name:
@@ -90,7 +106,8 @@ def _report(db, folder, config, now):
             'head': heads.get(cert['name'], 0),
             'receivedToday': author['today'] if author and author['day'] == time.strftime('%Y-%m-%d', time.gmtime(now)) else 0,
             'receivedTotal': author['total'] if author else 0,
-            'hidden': hidden.get(cert['name'], 0)})
+            'hidden': hidden.get(cert['name'], 0),
+            'offer': offers.get(cert['name'], {'state': 'unknown', 'until': 0})})
     serve = db.execute('SELECT * FROM serve_state WHERE id=1').fetchone()
     first_hour = int(now // 3600) - 47
     hourly = [{'hour': row['hour'] * 3600, 'accepted': row['accepted'], 'refused': row['refused']}
@@ -105,7 +122,7 @@ def _report(db, folder, config, now):
                     'serveRunning': bool(serve and serve['stopped'] is None and _pid_alive(serve['pid'])),
                     'ownHead': heads.get(name, 0) if name else 0,
                     'networkFingerprint': config.get('network_fingerprint', ''),
-                    'forbiddenTerms': _term_count(config)},
+                    'forbiddenTerms': _term_count(config), **prompts},
         'members': members,
         'revoked': [{'fingerprint': fp, 'afterSeq': after} for fp, after in sorted(revocations.items())],
         'networkChainHead': heads.get(NETWORK, 0),
@@ -129,7 +146,10 @@ def as_text(report):
              'Own head %d  network chain head %d  forbidden terms: %s' % (machine['ownHead'], report['networkChainHead'],
                                                                       'not set' if terms is None else '%d terms' % terms),
              'Network fingerprint %s' % (machine['networkFingerprint'] or 'unknown'),
-             'Waiting for review: %d incoming, %d outgoing' % (waiting['incoming'], waiting['outgoing']), '',
+             'Waiting for review: %d incoming, %d outgoing' % (waiting['incoming'], waiting['outgoing']),
+             'Assistant %s  accept prompts: %s (daily cap %d)  offer: %s  served today: %d' % (
+                 machine['assistant'], 'on' if machine['accept'] else 'off', machine['dailyCap'],
+                 _offer_text(machine['offer']), machine['servedToday']), '',
              'Members (%d):' % len(report['members'])]
     for member in report['members']:
         lines.append('  %-20s %-9s head %-6d today %-4d total %-6d hidden %-4d %s' % (
@@ -137,6 +157,14 @@ def as_text(report):
             member['hidden'], member['address'] or 'connects outward'))
         lines.append('    fingerprint %s serial %s registered %s' % (member['fingerprint'], member['serial'],
                                                                    member['registered']))
+        lines.append('    offer %s  prompts served to it today %d' % (
+            _offer_text(member['offer']), machine['servedByMember'].get(member['name'], 0)))
     for item in report['revoked']:
         lines.append('Revoked %s valid up to entry %d' % (item['fingerprint'], item['afterSeq']))
     return '\n'.join(lines)
+
+
+def _offer_text(offer):
+    if offer['state'] == 'limited' and offer['until']:
+        return 'limited until %s' % time.strftime('%Y-%m-%d %H:%M', time.localtime(offer['until']))
+    return offer['state']

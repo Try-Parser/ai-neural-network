@@ -3,20 +3,27 @@
 A `local` address is tried only inside the caller's own subnets (same IPv4 /24 or IPv6 /64). A seed may be any
 registered member; a learned address must present a certificate whose CN equals the member that published it.
 One absolute 5 s deadline covers every network step of a call; entries are verified afterwards, one peer at a time.
+A delegated prompt goes only to the member the owner named, on its listener, and its answer lines are relayed as they
+come (deadline 190 s); the host's offer is taken only from that direct, TLS-authenticated host.
 """
 from contextlib import closing
 import ipaddress
 import json
+import select
 import socket
+import ssl
 import threading
 import time
 
 from . import exchange, store
 from .crypto import NETWORK, PeerError
+from .node import read_config
 from .tls import client_context, handshake, peer_identity, read_line, write_all
 
 MAX_PEERS = 8
 DEADLINE = 5.0
+PROMPT_DEADLINE = 190.0
+MAX_ANSWER = 64 * 1024
 
 
 def own_addresses():
@@ -82,7 +89,8 @@ def request_for(node, name):
     with closing(store.connect(node.folder / 'peer.sqlite3')) as db:
         reported = store.peer_have(db, name)
         entries, certs = exchange.outgoing(db, reported, [NETWORK, node.name])
-        message = {'v': 1, 'to': name, 'have': store.have(db), 'entries': entries, 'certs': certs}
+        message = {'v': 1, 'to': name, 'have': store.have(db), 'entries': entries, 'certs': certs,
+                   'offer': store.own_offer(db, read_config(node.folder))}
     return json.dumps(message, separators=(',', ':')).encode('ascii') + b'\n'
 
 
@@ -163,5 +171,69 @@ def absorb(node, db, outcome, screen):
     stored = app.apply_members(groups, message['certs'])
     with store.transaction(db):
         store.record_peer(db, name, message['have'])
+    store.record_offer(db, name, message['offer'])
     return stored
+
+
+def prompt(node, name, text, on_text, stopped=lambda: False, deadline_seconds=PROMPT_DEADLINE):
+    """Send one prompt to member `name`; on_text gets each answer chunk; returns the host's done status."""
+    node.require_member()
+    with closing(node.open()) as db:
+        address, revoked = store.addresses(db).get(name), store.revoked(db)
+    if name == node.name or not address:
+        return 'off'   # Only a listening member can receive a prompt (no relay, no reverse channel).
+    if address['mode'] == 'local' and not same_subnet(address['host'], own_addresses()):
+        return 'failed'
+    end = time.monotonic() + deadline_seconds
+    try:
+        raw = socket.create_connection((address['host'], address['port']), timeout=DEADLINE)
+    except OSError:
+        return 'failed'
+    raw.setblocking(False)
+    tls = client_context(node).wrap_socket(raw, do_handshake_on_connect=False)
+    try:
+        handshake(tls, time.monotonic() + DEADLINE)
+        who = peer_identity(tls, revoked)
+        if who is None or who[0] != name:
+            return 'failed'
+        line = json.dumps({'v': 1, 'to': name, 'kind': 'prompt', 'text': text}, separators=(',', ':'))
+        write_all(tls, line.encode('ascii') + b'\n', time.monotonic() + DEADLINE)
+        return _relay(node, tls, name, on_text, stopped, end)
+    except (OSError, ssl.SSLError, TimeoutError, ValueError):
+        return 'failed'
+    finally:
+        tls.close()   # The page's Stop closes the connection; the host then stops its run.
+
+
+def _relay(node, tls, name, on_text, stopped, end):
+    buffer, total = b'', 0
+    while True:
+        while b'\n' in buffer:
+            line, buffer = buffer.split(b'\n', 1)
+            item = exchange.parse_prompt_line(line)
+            if item is None:
+                return 'failed'
+            if item['t'] == 'done':
+                with closing(node.open()) as db:
+                    store.record_offer(db, name, item['offer'])
+                return item['status']
+            total += len(item['d'])
+            if total > MAX_ANSWER:
+                return 'failed'
+            on_text(item['d'])
+        if len(buffer) > 2 * exchange.MAX_TEXT_LINE:
+            return 'failed'
+        if stopped():
+            return 'stopped'
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return 'failed'
+        try:
+            chunk = tls.recv(65536)
+        except (ssl.SSLWantReadError, BlockingIOError):
+            select.select([tls], [], [], min(1.0, remaining))   # Wakes at least every second to see a Stop.
+            continue
+        if not chunk:
+            return 'failed'
+        buffer += chunk
 

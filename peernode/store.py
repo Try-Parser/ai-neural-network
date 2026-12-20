@@ -9,8 +9,11 @@ from pathlib import Path
 import sqlite3
 import time
 
-FORMAT = 3   # 2 added entries.reason (why the screen hid a lesson); 3 added authors.common (fork point).
+FORMAT = 4   # 2 added entries.reason (why the screen hid a lesson); 3 added authors.common (fork point);
+#              4 added prompt_usage, meta limited_until and the offer columns of peers (delegated prompts).
 ZERO = '0' * 64
+OFFER_FRESH = 15 * 60
+OFFER_MAX_AHEAD = 8 * 86400   # The weekly limit is the longest documented window.
 MAX_BODIES = 5000
 DAILY_NEW = 200
 SCHEMA = """
@@ -27,7 +30,9 @@ CREATE TABLE IF NOT EXISTS outgoing(id INTEGER PRIMARY KEY, topic TEXT NOT NULL,
   created_at REAL NOT NULL, decided_at REAL);
 CREATE TABLE IF NOT EXISTS decisions(hash TEXT PRIMARY KEY, choice TEXT NOT NULL, decided_at REAL);
 CREATE TABLE IF NOT EXISTS peers(name TEXT PRIMARY KEY, last_have TEXT, last_ok REAL, last_try REAL,
-  failures INTEGER NOT NULL DEFAULT 0);
+  failures INTEGER NOT NULL DEFAULT 0, offer TEXT, offer_until INTEGER, offer_seen REAL);
+CREATE TABLE IF NOT EXISTS prompt_usage(day TEXT NOT NULL, member TEXT NOT NULL, served INTEGER NOT NULL,
+  PRIMARY KEY(day, member));
 CREATE TABLE IF NOT EXISTS usage(hour INTEGER PRIMARY KEY, accepted INTEGER NOT NULL, refused INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS serve_state(id INTEGER PRIMARY KEY CHECK(id = 1), pid INTEGER, started REAL, written REAL,
   stopped REAL, connections INTEGER, peak_slots INTEGER);
@@ -70,6 +75,10 @@ def migrate(db):
         db.execute('ALTER TABLE entries ADD COLUMN reason TEXT')
     if 'common' not in {row[1] for row in db.execute('PRAGMA table_info(authors)')}:   # Format 2 -> 3.
         db.execute('ALTER TABLE authors ADD COLUMN common INTEGER')
+    peer_columns = {row[1] for row in db.execute('PRAGMA table_info(peers)')}
+    for column, kind in (('offer', 'TEXT'), ('offer_until', 'INTEGER'), ('offer_seen', 'REAL')):   # Format 3 -> 4.
+        if column not in peer_columns:
+            db.execute('ALTER TABLE peers ADD COLUMN %s %s' % (column, kind))
     db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('format', ?)", (str(FORMAT),))
 
 
@@ -269,3 +278,61 @@ def write_usage(path, counts, state, busy=0.2):
         return True
     except sqlite3.OperationalError:
         return False
+
+
+def clamp_until(until, now):
+    """An offer's until as Unix seconds, never more than 8 days ahead."""
+    return max(0, min(int(until), int(now) + OFFER_MAX_AHEAD))
+
+
+def record_offer(db, name, offer, now=None):
+    """The offer a direct, TLS-authenticated peer stated about itself (never relayed, never on a chain)."""
+    now = time.time() if now is None else now
+    with transaction(db):
+        db.execute('INSERT OR IGNORE INTO peers(name) VALUES(?)', (name,))
+        db.execute('UPDATE peers SET offer=?, offer_until=?, offer_seen=? WHERE name=?',
+                   (offer['state'], clamp_until(offer['until'], now), now, name))
+
+
+def offers(db, now=None):
+    """name -> {'state': open|limited|off|unknown, 'until'}; older than 15 minutes reads unknown."""
+    now = time.time() if now is None else now
+    result = {}
+    for row in db.execute('SELECT name, offer, offer_until, offer_seen FROM peers'):
+        fresh = row['offer'] and row['offer_seen'] and now - row['offer_seen'] <= OFFER_FRESH
+        result[row['name']] = {'state': row['offer'] if fresh else 'unknown', 'until': row['offer_until'] or 0}
+    return result
+
+
+def served_today(db, now=None):
+    """member -> delegated prompts served today (UTC); counts only, never text."""
+    today = day(time.time() if now is None else now)
+    return {row['member']: row['served'] for row in db.execute('SELECT member, served FROM prompt_usage WHERE day=?',
+                                                               (today,))}
+
+
+def count_prompt(db, member, now=None):
+    with transaction(db):
+        db.execute('INSERT INTO prompt_usage(day, member, served) VALUES(?,?,1) ON CONFLICT(day, member) DO UPDATE '
+                   'SET served=served+1', (day(time.time() if now is None else now), member))
+
+
+def mark_limited(db, until):
+    with transaction(db):
+        db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('limited_until', ?)", (str(int(until)),))
+
+
+def own_offer(db, config, now=None):
+    """off (accept off or no Claude), limited with until (a limit text, or the daily cap until UTC midnight), else
+    open."""
+    now = time.time() if now is None else now
+    accept, kind = config.get('accept') or {}, (config.get('assistant') or {}).get('kind')
+    if not accept.get('on') or kind != 'claude':
+        return {'state': 'off', 'until': 0}
+    row = db.execute("SELECT value FROM meta WHERE key='limited_until'").fetchone()
+    until = int(row[0]) if row else 0
+    if until > now:
+        return {'state': 'limited', 'until': until}
+    if sum(served_today(db, now).values()) >= int(accept.get('daily', 20)):
+        return {'state': 'limited', 'until': (int(now) // 86400 + 1) * 86400}
+    return {'state': 'open', 'until': 0}

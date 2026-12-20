@@ -2,6 +2,8 @@
 
 Model-neutral (any MCP client). No listener. There is no approve, register, revoke, delete or follow tool: the
 owner decides at a terminal with `review`. Peer text comes back as untrusted data, never as instructions.
+`mcp --chat` (only for the chat run connector, never printed as a client line) lists only ask_peers; with
+`--no-exchange` (delegated prompts) it searches the local cache without exchanging.
 """
 from contextlib import closing
 import json
@@ -45,8 +47,9 @@ def log(event, **counts):
 
 
 class Tools:
-    def __init__(self, node, screen_factory):
+    def __init__(self, node, screen_factory, chat=False, exchange=True):
         self.node, self.screen_factory, self._screen = node, screen_factory, None
+        self.tools, self.exchange = (TOOLS[:1] if chat else TOOLS), exchange
 
     def screen(self):
         if self._screen is None:
@@ -55,10 +58,11 @@ class Tools:
 
     def ask_peers(self, query, topics=None):
         summary = {'contacted': [], 'offline': []}
-        try:
-            summary = client.ask(self.node, self.screen())
-        except PeerError:
-            pass
+        if self.exchange:
+            try:
+                summary = client.ask(self.node, self.screen())
+            except PeerError:
+                pass
         words = [word for word in re.findall(r'\w+', query.casefold()) if len(word) > 2][:12]
         follow = set(self.node.config.get('follow') or [])
         wanted = set(topics or []) or None
@@ -102,7 +106,7 @@ class Tools:
     def call(self, params):
         if not isinstance(params, dict) or not set(params) <= {'name', 'arguments', '_meta'} or 'name' not in params:
             raise mcp_stdio.RequestError(-32602, 'Invalid tool call parameters.')
-        tool = next((item for item in TOOLS if item['name'] == params['name']), None)
+        tool = next((item for item in self.tools if item['name'] == params['name']), None)
         if tool is None:
             raise mcp_stdio.RequestError(-32602, 'Unknown tool.')
         arguments = params.get('arguments', {})
@@ -132,7 +136,7 @@ class Tools:
             if method == 'ping':
                 return mcp_stdio.result(request_id, {})
             if method == 'tools/list':
-                return mcp_stdio.result(request_id, {'tools': TOOLS})
+                return mcp_stdio.result(request_id, {'tools': self.tools})
             if method == 'tools/call':
                 return mcp_stdio.result(request_id, self.call(params))
         except mcp_stdio.RequestError as error:
@@ -152,7 +156,7 @@ def valid_arguments(name, arguments):
     return arguments == {}
 
 
-def main(node, screen_factory, stdin=None, stdout=None):
+def main(node, screen_factory, stdin=None, stdout=None, chat=False, exchange=True):
     log('started')
-    tools = Tools(node, screen_factory)
+    tools = Tools(node, screen_factory, chat=chat, exchange=exchange)
     return mcp_stdio.serve(stdin or sys.stdin.buffer, stdout or sys.stdout.buffer, tools.handle, log)

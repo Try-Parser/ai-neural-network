@@ -12,7 +12,7 @@ from peernode.crypto import cert_fingerprint
 
 
 def answer(entries, certs):
-    return json.dumps({'have': {}, 'entries': entries, 'certs': certs}).encode()
+    return json.dumps({'have': {}, 'entries': entries, 'certs': certs, 'offer': fixture.OFF}).encode()
 
 
 def state(member, author):

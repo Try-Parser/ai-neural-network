@@ -3,22 +3,30 @@
 Before TLS: 10 new connections per minute per source (IPv6 /64), 60 per minute in total, 4 slots; each slot runs
 the handshake and the line read non-blocking against one absolute 5 s deadline from accept. No HTTP, no routes.
 Counters are written once a minute after a connection and once on a clean stop; stranger addresses never.
+A delegated prompt (section 18.5) holds at most one of the 4 slots; the host answers off, limited or busy at once,
+else runs the Claude connector with the cache search only and streams JSON lines; it keeps no prompt or answer text.
 """
 from collections import deque
 from contextlib import closing
 import ipaddress
 import json
 import os
+import select
 import socket
+import ssl
 import threading
 import time
 
-from . import exchange, store
+from . import assistant, exchange, lock, store
 from .crypto import NETWORK, PeerError
+from .node import read_config
 from .tls import handshake, peer_identity, read_line, server_context, write_all
 
 SLOTS = 4
 DEADLINE = 5.0
+PROMPT_DEADLINE = 180.0
+WRITE_DEADLINE = 10.0
+MAX_ANSWER = 64 * 1024
 PER_SOURCE, GLOBAL = 10, 60
 
 
@@ -66,8 +74,10 @@ class Limits:
 
 
 class Server:
-    def __init__(self, node, host, port, screen_factory=None, deadline=DEADLINE, slots=SLOTS):
+    def __init__(self, node, host, port, screen_factory=None, deadline=DEADLINE, slots=SLOTS, script=None,
+                 prompt_deadline=PROMPT_DEADLINE):
         self.node, self.host, self.port, self.deadline = node, host, port, deadline
+        self.script, self.prompt_deadline, self.prompt_slot = script, prompt_deadline, threading.Lock()
         self.context, self.limits = server_context(node), Limits()
         self.free = threading.BoundedSemaphore(slots)
         self.screen_factory, self.screen = screen_factory, None
@@ -170,6 +180,8 @@ class Server:
                 message = exchange.parse_message(line, request=True) if line is not None else None
                 if message is None or message['to'] != self.node.name:
                     return False
+                if message.get('kind') == 'prompt':
+                    return self.answer_prompt(tls, who[0], message['text'], deadline - self.deadline)
                 if self.screen is None and self.screen_factory:
                     self.screen = self.screen_factory()
                 answer = respond(self.node, db, message, who, self.screen)
@@ -179,6 +191,69 @@ class Server:
                 return True
         finally:
             tls.close()
+
+
+    def answer_prompt(self, tls, member, text, accepted_at):
+        """One delegated prompt: done at once when off, limited or busy; else count it, run, stream, done."""
+        path, end = self.node.folder / 'peer.sqlite3', accepted_at + self.prompt_deadline
+        config = read_config(self.node.folder)   # A switch needs no restart.
+
+        def send(item):
+            data = json.dumps(item, separators=(',', ':')).encode('ascii') + b'\n'
+            write_all(tls, data, min(time.monotonic() + WRITE_DEADLINE, end))
+
+        def done(status):
+            with closing(store.connect(path)) as db:
+                send({'t': 'done', 'status': status, 'offer': store.own_offer(db, config)})
+            return True
+
+        with closing(store.connect(path)) as db:
+            state = store.own_offer(db, config)['state']
+        if state != 'open' or self.script is None:
+            return done(state if state != 'open' else 'off')
+        if not self.prompt_slot.acquire(blocking=False):
+            return done('busy')   # At most one of the 4 slots is ever a prompt.
+        try:
+            with lock.try_hold(self.node.folder / assistant.RUN_LOCK) as held:
+                if not held:
+                    return done('busy')
+                with closing(store.connect(path)) as db:
+                    state = store.own_offer(db, config)['state']
+                    if state != 'open':
+                        return done(state)
+                    store.count_prompt(db, member)
+                run = assistant.Run(assistant.command(config['assistant']),
+                                    assistant.mcp_command(self.script, self.node.folder, exchange=False),
+                                    self.node.folder / assistant.RUN_FOLDER, text,
+                                    deadline=max(0.0, end - time.monotonic()))
+                sent, status = 0, None
+                with closing(run.events(stopped=lambda: caller_gone(tls))) as chunks:
+                    for chunk in chunks:
+                        piece = chunk[:MAX_ANSWER - sent]
+                        for start in range(0, len(piece), exchange.MAX_TEXT_LINE):
+                            send({'t': 'text', 'd': piece[start:start + exchange.MAX_TEXT_LINE]})
+                        sent += len(piece)
+                        if sent >= MAX_ANSWER:
+                            status = 'ok'   # The answer is cut at 64 KiB; the run is stopped.
+                            break
+                if run.status == 'limited':
+                    with closing(store.connect(path)) as db:
+                        store.mark_limited(db, run.until)
+                return done(status or run.status)
+        finally:
+            self.prompt_slot.release()
+
+
+def caller_gone(tls):
+    """True when the caller closed or broke its connection (the page's Stop); polled about once a second."""
+    try:
+        if not select.select([tls], [], [], 0)[0]:
+            return False
+        return tls.recv(1) == b''
+    except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
+        return False
+    except (OSError, ValueError):
+        return True
 
 
 def respond(node, db, message, who, screen):
@@ -192,6 +267,8 @@ def respond(node, db, message, who, screen):
     app.apply_members(groups, message['certs'], sender=name)
     with store.transaction(db):
         store.record_peer(db, name, message['have'])
+    store.record_offer(db, name, message['offer'])   # Only the direct, TLS-authenticated caller's own offer.
     entries, certs = exchange.outgoing(db, message['have'], exchange.relay_authors(db, exclude={name}))
-    answer = {'have': store.have(db), 'entries': entries, 'certs': certs}
+    answer = {'have': store.have(db), 'entries': entries, 'certs': certs,
+              'offer': store.own_offer(db, read_config(node.folder))}
     return json.dumps(answer, separators=(',', ':')).encode('ascii') + b'\n'

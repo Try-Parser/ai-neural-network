@@ -9,7 +9,7 @@ from peernode.crypto import PeerError, cert_fingerprint
 
 
 def message_line(entries, certs, have=None, to=None):
-    body = {'have': have or {}, 'entries': entries, 'certs': certs}
+    body = {'have': have or {}, 'entries': entries, 'certs': certs, 'offer': fixture.OFF}
     if to is not None:
         body.update(v=1, to=to)
     return json.dumps(body).encode()
@@ -19,6 +19,14 @@ class ExchangeTests(unittest.TestCase):
     def setUp(self):
         self.net = fixture.Network(self)
         self.alice, self.bob, self.hub = (self.net.member(name) for name in ('alice', 'bob', 'hub'))
+
+    def test_every_request_and_answer_carries_the_sender_offer(self):
+        answer = {'have': {}, 'entries': [], 'certs': {}}
+        self.assertIsNone(exchange.parse_message(json.dumps(answer).encode(), request=False))
+        answer['offer'] = {'state': 'limited', 'until': 1}
+        self.assertIsNotNone(exchange.parse_message(json.dumps(answer).encode(), request=False))
+        request = dict(answer, v=1, to='hub', offer={'state': 'busy', 'until': 0})
+        self.assertIsNone(exchange.parse_message(json.dumps(request).encode(), request=True))
 
     def test_unknown_authors_arrive_from_seq_one_through_a_relay(self):
         fixture.lesson(self.alice, 'Relayed lesson one.')

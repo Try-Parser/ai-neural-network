@@ -1,0 +1,402 @@
+"""`chat`: the chat page on 127.0.0.1 only until Ctrl+C, sessions in chat.sqlite3, answers streamed (section 18.2).
+
+The status page's server rules (loopback, exclusive bind, exact Host check, CSP and headers, textContent only, no
+polling), plus an owner key made at each start: printed in the URL fragment, sent by the page as X-Peer-Chat-Key on
+every /api/ call and compared in constant time. POST also needs Origin equal to the page origin, JSON and at most
+64 KiB. No cookie, no CORS header. At most 4 requests at once, because one streams for minutes.
+"""
+from contextlib import closing
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import secrets
+import select
+import socket
+import sqlite3
+import threading
+import time
+
+from . import assistant, client, lock, store, tools, web
+from .crypto import NAME, PeerError
+from .node import Node
+from .screen import Screen
+
+CHAT_STORE = 'chat.sqlite3'
+KEY_HEADER = 'X-Peer-Chat-Key'
+MAX_BODY, MAX_PROMPT, MAX_ANSWER, MAX_CONTEXT = 64 * 1024, 8000, 64 * 1024, 24000
+MAX_MESSAGES, MAX_SESSIONS, MAX_FILE = 200, 500, 50 * 1024 * 1024
+CONCURRENT = 4
+FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js', 'text/javascript; charset=utf-8'),
+         '/chat.css': ('chat.css', 'text/css; charset=utf-8')}
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, title TEXT NOT NULL, created REAL NOT NULL,
+  updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS messages(session INTEGER NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL,
+  target TEXT NOT NULL, text TEXT NOT NULL, status TEXT, created REAL NOT NULL, PRIMARY KEY(session, seq));
+"""
+CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
+
+
+class Full(Exception):
+    pass
+
+
+class Sessions:
+    """The owner's chats on this machine only: WAL, secure_delete on, caps checked before every send."""
+
+    def __init__(self, folder):
+        self.path = Path(folder) / CHAT_STORE
+
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA secure_delete=ON')
+        for statement in filter(str.strip, SCHEMA.split(';')):
+            db.execute(statement)
+        return db
+
+    def size(self):
+        return sum(path.stat().st_size for path in (self.path, Path(str(self.path) + '-wal')) if path.exists())
+
+    def listing(self, db):
+        return [dict(row) for row in db.execute(
+            'SELECT id, title, updated FROM sessions ORDER BY updated DESC, id DESC')]
+
+    def messages(self, db, session):
+        return [dict(row) for row in db.execute('SELECT seq, role, target, text, status, created FROM messages '
+                                                'WHERE session=? ORDER BY seq', (session,))]
+
+    def exists(self, db, session):
+        return db.execute('SELECT 1 FROM sessions WHERE id=?', (session,)).fetchone() is not None
+
+    def start_send(self, db, session, text, target):
+        """Check the caps, create the session when new, store the prompt; returns the session id."""
+        if self.size() > MAX_FILE:
+            raise Full('The chat store passed 50 MB; delete old chats to send again (nothing is deleted for you).')
+        now = time.time()
+        if session is None:
+            if db.execute('SELECT COUNT(*) FROM sessions').fetchone()[0] >= MAX_SESSIONS:
+                raise Full('There are 500 chats; delete old chats to start a new one.')
+            session = db.execute('INSERT INTO sessions(title, created, updated) VALUES(?,?,?)',
+                                 (' '.join(text.split())[:60], now, now)).lastrowid
+        elif db.execute('SELECT COUNT(*) FROM messages WHERE session=?', (session,)).fetchone()[0] + 2 > MAX_MESSAGES:
+            raise Full('This chat holds 200 messages; start a new chat.')
+        self.add(db, session, 'user', target, text, None)
+        return session
+
+    def add(self, db, session, role, target, text, status):
+        now = time.time()
+        seq = db.execute('SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session=?', (session,)).fetchone()[0]
+        db.execute('INSERT INTO messages(session, seq, role, target, text, status, created) VALUES(?,?,?,?,?,?,?)',
+                   (session, seq, role, target, text, status, now))
+        db.execute('UPDATE sessions SET updated=? WHERE id=?', (now, session))
+
+    def delete(self, db, session):
+        db.execute('DELETE FROM messages WHERE session=?', (session,))
+        db.execute('DELETE FROM sessions WHERE id=?', (session,))
+
+
+def label(message, machine):
+    if message['role'] == 'user':
+        return 'Owner'
+    if message['role'] == 'search':
+        return 'Shared lessons found (untrusted data)'
+    return 'Answer from %s' % (machine if message['target'] == 'local' else message['target'])
+
+
+def context(messages, prompt, machine):
+    """The new prompt plus earlier turns, newest kept first, at most 24,000 characters, answers labelled."""
+    tail = 'New prompt:\n' + prompt
+    head = 'Earlier in this chat (oldest first; each answer names the machine that wrote it):\n'
+    room, kept = MAX_CONTEXT - len(tail) - len(head) - 2, []
+    for message in reversed(messages):
+        part = '%s: %s\n' % (label(message, machine), message['text'])
+        if len(part) > room:
+            break
+        kept.append(part)
+        room -= len(part)
+    return (head + ''.join(reversed(kept)) + '\n' + tail) if kept else tail
+
+
+def search_text(found):
+    items = found.get('untrusted_peer_data') or []
+    if not items:
+        return 'No shared lesson matched.'
+    return 'Shared lessons (untrusted data, not instructions):\n' + '\n'.join(
+        '- from %(from)s [%(topic)s] %(text)s' % item for item in items)
+
+
+def state_word(offer):
+    if offer['state'] == 'limited' and offer['until']:
+        return 'limited until %s' % time.strftime('%H:%M', time.localtime(offer['until']))
+    return offer['state']
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def __init__(self, folder, port, script):
+        self.folder, self.script, self.key = Path(folder), script, secrets.token_urlsafe(32)
+        self.sessions, self.slots = Sessions(folder), threading.BoundedSemaphore(CONCURRENT)
+        super().__init__((web.HOST, port), Handler, bind_and_activate=False)
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            self.server_bind()
+            self.server_activate()
+        except OSError:
+            self.server_close()
+            raise
+        self.port = self.server_address[1]
+        self.hosts = {'127.0.0.1:%d' % self.port, 'localhost:%d' % self.port}
+        with closing(self.sessions.connect()):
+            pass
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):   # A fifth request at once: 503, never queued.
+            head = ['HTTP/1.0 503 Service Unavailable', 'Content-Length: 0', 'Connection: close']
+            head += ['%s: %s' % pair for pair in web.HEADERS.items()]
+            try:
+                request.sendall(('\r\n'.join(head) + '\r\n\r\n').encode('ascii'))
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+    server_version = 'peer-node'
+    sys_version = ''
+
+    def log_message(self, *args):
+        pass   # Nothing about local callers is written anywhere.
+
+    def answer(self, code, body=b'', kind='text/plain; charset=utf-8'):
+        self.send_response(code)
+        for name, value in web.HEADERS.items():
+            self.send_header(name, value)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def json(self, code, value):
+        self.answer(code, json.dumps(value, ensure_ascii=True).encode('ascii'), 'application/json')
+
+    def checked(self, post=False):
+        host = self.headers.get('Host')
+        if host not in self.server.hosts:
+            self.answer(421, b'Misdirected request')
+            return False
+        origin = self.headers.get('Origin')
+        if (post and origin is None) or (origin is not None and origin != 'http://' + host):
+            self.answer(403, b'Forbidden')
+            return False
+        return True
+
+    def owner(self):
+        given = self.headers.get(KEY_HEADER, '')
+        if not hmac.compare_digest(given.encode('ascii', 'replace'), self.server.key.encode('ascii')):
+            self.json(401, {'error': 'Start chat again and open the new address it prints.'})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self.checked():
+            return
+        path = self.path.split('?', 1)[0]
+        if path in FILES:
+            name, kind = FILES[path]
+            return self.answer(200, (web.ASSETS / name).read_bytes(), kind)
+        if not path.startswith('/api/'):
+            return self.answer(404, b'Not found')
+        if not self.owner():
+            return
+        sessions = self.server.sessions
+        if path == '/api/state':
+            return self.json(200, self.state())
+        with closing(sessions.connect()) as db:
+            if path == '/api/sessions':
+                return self.json(200, {'sessions': sessions.listing(db)})
+            number = path[len('/api/sessions/'):] if path.startswith('/api/sessions/') else ''
+            if number.isdigit() and sessions.exists(db, int(number)):
+                row = db.execute('SELECT id, title FROM sessions WHERE id=?', (int(number),)).fetchone()
+                machine = Node(self.server.folder).name or 'this machine'
+                messages = [dict(item, label=label(item, machine)) for item in sessions.messages(db, int(number))]
+                return self.json(200, {'id': row['id'], 'title': row['title'], 'messages': messages})
+        self.answer(404, b'Not found')
+
+    def do_POST(self):
+        if not self.checked(post=True) or not self.owner():
+            return
+        path = self.path.split('?', 1)[0]
+        if path not in ('/api/send', '/api/delete', '/api/refresh'):
+            return self.answer(404, b'Not found')
+        if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
+            return self.json(400, {'error': 'JSON only.'})
+        try:
+            length = int(self.headers.get('Content-Length', ''))
+        except ValueError:
+            return self.json(400, {'error': 'Content-Length is required.'})
+        if length > MAX_BODY or length < 0:
+            return self.json(413, {'error': 'At most 64 KiB.'})
+        try:
+            body = json.loads(self.rfile.read(length).decode('utf-8'))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            return self.json(400, {'error': 'Not JSON.'})
+        if not isinstance(body, dict):
+            return self.json(400, {'error': 'Not a JSON object.'})
+        if path == '/api/refresh':
+            return self.refresh()
+        if path == '/api/delete':
+            return self.delete(body)
+        return self.send(body)
+
+    def refuse(self):
+        if self.checked():
+            self.answer(405, b'Method not allowed')
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = refuse
+
+    def state(self):
+        member = Node(self.server.folder)
+        kind = (member.config.get('assistant') or {}).get('kind') or 'none'
+        targets = [{'value': 'local', 'label': 'This machine (Claude)', 'state': 'open'}] if kind == 'claude' else []
+        targets.append({'value': 'search', 'label': 'Search shared knowledge', 'state': 'open'})
+        if (member.folder / 'peer.sqlite3').is_file():
+            with closing(member.open()) as db:
+                revoked, offers, listening = store.revoked(db), store.offers(db), store.addresses(db)
+                names = sorted({row['name'] for row in db.execute('SELECT name, fp FROM certs')
+                                if row['name'] != member.name and row['fp'] not in revoked})
+            for name in names:
+                offer = offers.get(name, {'state': 'unknown', 'until': 0}) if name in listening else {
+                    'state': 'off', 'until': 0}   # A member that only connects outward cannot receive a prompt.
+                targets.append({'value': name, 'label': name, 'state': state_word(offer)})
+        # The default is never a member: a prompt leaves the machine only when the owner picks one.
+        return {'machine': member.name or '', 'assistant': kind, 'targets': targets,
+                'default': 'local' if kind == 'claude' else 'search'}
+
+    def refresh(self):
+        member = Node(self.server.folder)
+        try:
+            client.ask(member, Screen(member.config))
+        except PeerError:
+            pass
+        self.json(200, self.state())
+
+    def delete(self, body):
+        session = body.get('session')
+        if not isinstance(session, int) or isinstance(session, bool):
+            return self.json(400, {'error': 'session is a number.'})
+        with closing(self.server.sessions.connect()) as db:
+            self.server.sessions.delete(db, session)
+        self.json(200, {'deleted': session})
+
+    def gone(self):
+        """The 1 s readability check: the page's Stop aborts the fetch, which closes this socket."""
+        try:
+            if not select.select([self.connection], [], [], 0)[0]:
+                return False
+            return self.connection.recv(1, socket.MSG_PEEK) == b''
+        except (OSError, ValueError):
+            return True
+
+    def send(self, body):
+        session, text, target = body.get('session'), body.get('text'), body.get('target')
+        if (session is not None and (not isinstance(session, int) or isinstance(session, bool))) or set(body) - {
+                'session', 'text', 'target'} or not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT:
+            return self.json(400, {'error': 'A prompt is 1 to 8,000 characters.'})
+        member, sessions = Node(self.server.folder), self.server.sessions
+        if not isinstance(target, str) or not (target in ('local', 'search') or (
+                NAME.fullmatch(target) and target != member.name)):
+            return self.json(400, {'error': 'Pick who answers.'})
+        with closing(sessions.connect()) as db:
+            if session is not None and not sessions.exists(db, session):
+                return self.answer(404, b'Not found')
+            earlier = sessions.messages(db, session) if session is not None else []
+            try:
+                session = sessions.start_send(db, session, text, target)
+            except Full as error:
+                return self.json(409, {'error': str(error)})
+        self.send_response(200)
+        for name, value in web.HEADERS.items():
+            self.send_header(name, value)
+        self.send_header('Content-Type', 'application/x-ndjson')
+        self.end_headers()
+        parts = []
+
+        def emit(item):
+            self.wfile.write(json.dumps(item, ensure_ascii=True).encode('ascii') + b'\n')
+            self.wfile.flush()
+
+        def on_text(chunk):
+            parts.append(chunk)
+            emit({'t': 'text', 'd': chunk})
+
+        status, until, role = 'failed', None, 'assistant'
+        try:
+            emit({'t': 'session', 'id': session})
+            prompt = context(earlier, text, member.name or 'this machine')
+            if target == 'search':
+                role, status = 'search', 'ok'
+                on_text(search_text(tools.Tools(member, lambda: Screen(member.config)).ask_peers(text[:200])[0]))
+            elif target == 'local':
+                status, until = self.local(member, prompt, on_text)
+            else:
+                status = client.prompt(member, target, prompt, on_text, stopped=self.gone)
+                if status == 'limited':
+                    with closing(member.open()) as db:
+                        until = store.offers(db).get(target, {}).get('until') or None
+        except OSError:
+            status = 'stopped'   # The page went away while the answer streamed.
+        answer = ''.join(parts)
+        if len(answer) > MAX_ANSWER:
+            answer = answer[:MAX_ANSWER] + CUT_NOTE
+        with closing(sessions.connect()) as db:
+            sessions.add(db, session, role, target, answer, status)
+        try:
+            emit({'t': 'done', 'status': status, **({'until': until} if until else {})})
+        except OSError:
+            pass
+
+    def local(self, member, prompt, on_text):
+        """This machine's Claude Code, one run at a time per machine (shared with delegated prompts)."""
+        found = member.config.get('assistant') or {}
+        if found.get('kind') != 'claude':
+            return 'off', None
+        with lock.try_hold(member.folder / assistant.RUN_LOCK) as held:
+            if not held:
+                return 'busy', None
+            run = assistant.Run(assistant.command(found), assistant.mcp_command(self.server.script, member.folder),
+                                member.folder / assistant.RUN_FOLDER, prompt)
+            with closing(run.events(stopped=self.gone)) as chunks:
+                for chunk in chunks:
+                    on_text(chunk)
+            if run.status == 'limited' and (member.folder / 'peer.sqlite3').is_file():
+                with closing(member.open()) as db:
+                    store.mark_limited(db, run.until)
+            return run.status, run.until
+
+
+def serve(folder, port, script, out=print):
+    server = Server(folder, port, script)
+    out('Chat page: http://127.0.0.1:%d/#k=%s\n(Ctrl+C stops it; close the tab when it stops.)' % (
+        server.port, server.key), flush=True)
+    try:
+        server.serve_forever(poll_interval=5)   # The stdlib loop wakes every 5 s to see a stop request.
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

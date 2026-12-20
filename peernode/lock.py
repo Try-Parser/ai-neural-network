@@ -1,4 +1,6 @@
-"""serve's single-instance lock in the peer folder: retry once after 1 s, then exit naming the holder."""
+"""Locks in the peer folder: serve's single instance (retry once after 1 s, then exit naming the holder) and the
+one assistant run per machine shared by the chat page and delegated prompts (never waits: busy at once).
+"""
 from contextlib import contextmanager
 import os
 import sys
@@ -42,6 +44,16 @@ def single_instance(path, retry_after=1.0):
         handle.write(str(os.getpid()).encode('ascii'))
         handle.flush()
         yield
+    finally:
+        handle.close()
+
+
+@contextmanager
+def try_hold(path):
+    """Yields True while this process holds the lock, False at once when another holder has it."""
+    handle = open(path, 'a+b')
+    try:
+        yield _try_lock(handle)
     finally:
         handle.close()
 
