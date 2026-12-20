@@ -90,6 +90,11 @@ class PromptTests(unittest.TestCase):
         with lock.try_hold(self.hub.folder / assistant.RUN_LOCK) as held:
             self.assertTrue(held)
             self.assertEqual(self.prompt(), ('busy', []))
+        self.assertTrue(self.listener.prompt_slot.acquire(blocking=False))   # Another prompt holds the one slot.
+        try:
+            self.assertEqual(self.prompt(), ('busy', []))
+        finally:
+            self.listener.prompt_slot.release()
         self.assertFalse(record.exists())
 
     def test_one_prompt_slot_a_second_is_busy_and_exchanges_keep_working(self):
