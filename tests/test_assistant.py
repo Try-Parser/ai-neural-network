@@ -288,10 +288,12 @@ class OwnRunTests(unittest.TestCase):
     def test_own_argument_list_is_the_owners_claude_code_plus_the_peer_node_search(self):
         expected = ['claude', '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
                     '--no-session-persistence', '--mcp-config',
-                    '{"mcpServers": {"peer-node": {"command": "py", "args": ["-I", "mcp", "--chat"]}}}',
+                    '{"mcpServers": {"peer-node": {"command": "py", "args": ["-I", "mcp"]}}}',
+                    '--allowedTools', 'mcp__peer-node__ask_peers,mcp__peer-node__peer_status',
                     '--append-system-prompt', assistant.OWN_SYSTEM_PROMPT]
-        self.assertEqual(assistant.owner_argv(['claude'], ['py', '-I', 'mcp', '--chat']), expected)
-        self.assertFalse(set(LOCKED_ONLY) & set(expected))
+        self.assertEqual(assistant.owner_argv(['claude'], ['py', '-I', 'mcp']), expected)
+        self.assertNotIn('ask_machine', ' '.join(expected))   # Never pre-allowed (section 19.3).
+        self.assertFalse((set(LOCKED_ONLY) - {'--allowedTools'}) & set(expected))
         self.assertTrue(set(LOCKED_ONLY) <= set(assistant.argv(['claude'], ['py'])))   # The locked list is unchanged.
 
     def test_own_run_uses_the_home_folder_the_long_deadline_and_the_owners_environment(self):
@@ -305,7 +307,8 @@ class OwnRunTests(unittest.TestCase):
         seen = json.loads(record.read_text(encoding='utf-8'))
         self.assertEqual((run.status, chunks, seen['stdin']), ('ok', ['ok'], 'PROMPT'))
         self.assertEqual(Path(seen['cwd']).resolve(), home.resolve())
-        self.assertFalse(set(LOCKED_ONLY) & set(seen['argv']))
+        self.assertFalse((set(LOCKED_ONLY) - {'--allowedTools'}) & set(seen['argv']))
+        self.assertEqual(seen['argv'][seen['argv'].index('--allowedTools') + 1], assistant.OWN_ALLOWED)
         self.assertFalse([name for name in seen['env'] if name.startswith('CLAUDE_CODE_RETRY_WATCHDOG')])
         self.assertFalse(set(assistant.RUN_ENV) & set(seen['env']))
         self.assertEqual(seen['env']['GIT_DIR'], '/repo/.git')

@@ -58,10 +58,10 @@ class AttackTests(unittest.TestCase):
         fixture.seeds(self.bob, bad, honest)
         real = client.absorb
 
-        def absorb(node, db, outcome, screen):
+        def absorb(node, db, outcome, screen, batches=None):
             if outcome[0] == 'mallory':
                 raise RuntimeError('a malformed answer')
-            return real(node, db, outcome, screen)
+            return real(node, db, outcome, screen, batches)
 
         with patch.object(client, 'absorb', side_effect=absorb):
             summary = client.ask(self.bob, fixture.Screenless())

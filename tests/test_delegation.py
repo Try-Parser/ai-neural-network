@@ -155,15 +155,15 @@ class DelegationTests(unittest.TestCase):
             self.assertIsNone(exchange.parse_message(json.dumps(dict(old_answer, offer=bad)).encode(), request=False))
         build, answer = client.request_for, server.respond
 
-        def without_offer(line):
+        def without_offer(line):   # An older member: no offer and no statuses (rev 7) on its lines.
             message = json.loads(line)
-            del message['offer']
+            del message['offer'], message['statuses']
             return json.dumps(message).encode() + b'\n'
 
         fixture.seeds(self.alice, self.listener)
         with closing(self.alice.open()) as db:   # The offer setUp recorded for the picks of the other tests.
             db.execute('UPDATE peers SET offer=NULL, offer_until=NULL, offer_seen=NULL')
-        with patch.object(client, 'request_for', lambda node, name: without_offer(build(node, name))), \
+        with patch.object(client, 'request_for', lambda node, name, own=None: without_offer(build(node, name, own))), \
                 patch.object(server, 'respond', lambda *args: without_offer(answer(*args))):
             self.assertEqual(client.ask(self.alice, fixture.Screenless())['contacted'], ['hub'])
         for member, other in ((self.hub, 'alice'), (self.alice, 'hub')):

@@ -179,7 +179,7 @@ class PromptTests(unittest.TestCase):
             return [tool['name'] for tool in json.loads(out.getvalue())['result']['tools']]
 
         self.assertEqual(listed(chat=True), ['ask_peers'])
-        self.assertEqual(listed(), ['ask_peers', 'publish_entry', 'peer_status'])
+        self.assertEqual(listed(), ['ask_peers', 'publish_entry', 'peer_status', 'ask_machine'])
         quiet = tools.Tools(self.alice, fixture.Screenless, chat=True, exchange=False)
         with patch.object(client, 'ask', side_effect=AssertionError('exchanged')):
             self.assertIn('untrusted_peer_data', quiet.ask_peers('anything')[0])

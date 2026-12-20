@@ -67,6 +67,11 @@
       name.title = "Fingerprint " + member.fingerprint + "\nSerial " + (member.serial || "") +
         "\nRegistered " + (member.registered || "");
       cell(row, "State").append(stateBadge(member.state, STATES));
+      const now = cell(row, "Now");   // What the member says it is doing: busy, session count, age only.
+      now.textContent = member.live ? (member.live.busy ? "Busy" : "Idle") + " · " +
+        number.format(member.live.sessionCount) + (member.live.sessionCount === 1 ? " session" : " sessions") +
+        " · " + ago(Date.now() / 1000 - member.live.age) : "No status";
+      if (!member.live) now.classList.add("net-quiet");
       const last = cell(row, "Last exchange");
       last.textContent = ago(member.lastExchange);
       last.title = exact(member.lastExchange);

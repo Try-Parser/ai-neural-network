@@ -1,7 +1,9 @@
 """The read-only status report shared by `status`, `status --web` and the peer_status tool.
 
 Counts and identities only: never lesson text, prompt or answer text, keys, passphrases or stranger addresses; the
-store is opened read-only.
+store is opened read-only. Members' live statuses (section 19) come in three forms: `detail` (terminal: busy, every
+session's folder, client and start, age), `counts` (status page: busy, session count and age only) and None
+(peer_status, which returns the statuses inside untrusted_peer_data instead).
 """
 from contextlib import closing
 import json
@@ -10,7 +12,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-from . import store
+from . import statuses, store
 from .crypto import NETWORK
 from .screen import load_terms
 
@@ -62,7 +64,18 @@ def _prompts(db, config, now):
     return part, store.offers(db, now)
 
 
-def report(folder, now=None):
+def _live(status, live, now):
+    if live is None:
+        return {}
+    if status is None:
+        return {'live': None}
+    part = {'busy': status['busy'], 'sessionCount': len(status['sessions']), 'age': max(0, int(now) - status['at'])}
+    if live == 'detail':
+        part['sessions'] = status['sessions']
+    return {'live': part}
+
+
+def report(folder, now=None, live='counts'):
     now = time.time() if now is None else now
     folder = Path(folder)
     config = _read_config(folder)
@@ -71,10 +84,10 @@ def report(folder, now=None):
         return {'configured': False}
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)) as db:
         db.row_factory = sqlite3.Row
-        return _report(db, folder, config, now)
+        return _report(db, folder, config, now, live)
 
 
-def _report(db, folder, config, now):
+def _report(db, folder, config, now, live='counts'):
     name, share = config.get('name'), config.get('share') or {}
     heads = {row['author']: row['seq'] for row in db.execute('SELECT author, MAX(seq) AS seq FROM entries GROUP BY author')}
     revocations = {row['fp']: row['after_seq'] for row in db.execute('SELECT fp, after_seq FROM revocations')}
@@ -89,6 +102,7 @@ def _report(db, folder, config, now):
     hidden = {row['author']: row['n'] for row in db.execute(
         'SELECT author, COUNT(*) AS n FROM entries WHERE hidden=1 GROUP BY author')}
     prompts, offers = _prompts(db, config, now)
+    held = statuses.held(db, now)
     members = []
     for cert in certs:
         if cert['name'] == name:
@@ -107,7 +121,8 @@ def _report(db, folder, config, now):
             'receivedToday': author['today'] if author and author['day'] == time.strftime('%Y-%m-%d', time.gmtime(now)) else 0,
             'receivedTotal': author['total'] if author else 0,
             'hidden': hidden.get(cert['name'], 0),
-            'offer': offers.get(cert['name'], {'state': 'unknown', 'until': 0})})
+            'offer': offers.get(cert['name'], {'state': 'unknown', 'until': 0}),
+            **_live(held.get(cert['name']), live, now)})
     serve = db.execute('SELECT * FROM serve_state WHERE id=1').fetchone()
     first_hour = int(now // 3600) - 47
     hourly = [{'hour': row['hour'] * 3600, 'accepted': row['accepted'], 'refused': row['refused']}
@@ -159,9 +174,19 @@ def as_text(report):
                                                                    member['registered']))
         lines.append('    offer %s  prompts served to it today %d' % (
             _offer_text(member['offer']), machine['servedByMember'].get(member['name'], 0)))
+        lines.append('    now: ' + _live_text(member.get('live')))
     for item in report['revoked']:
         lines.append('Revoked %s valid up to entry %d' % (item['fingerprint'], item['afterSeq']))
     return '\n'.join(lines)
+
+
+def _live_text(live):
+    if not live:
+        return 'no status in the last 15 minutes'
+    text = '%s, %d session%s, as of %ds ago' % ('busy' if live['busy'] else 'idle', live['sessionCount'],
+                                               '' if live['sessionCount'] == 1 else 's', live['age'])
+    return text + ''.join('\n      session %s (%s) since %s' % (row['folder'], row['client'], time.strftime(
+        '%Y-%m-%d %H:%M', time.localtime(row['since']))) for row in live.get('sessions', []))
 
 
 def _offer_text(offer):

@@ -28,14 +28,14 @@ class ToolTests(unittest.TestCase):
         self.alice, self.bob = self.net.member('alice'), self.net.member('bob')
         self.server = tools.Tools(self.alice, lambda: Screen(self.alice.config))
 
-    def test_unknown_protocol_version_gets_the_latest_and_three_tools(self):
+    def test_unknown_protocol_version_gets_the_latest_and_four_tools(self):
         replies = exchange_lines(self.server,
                                  {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {'protocolVersion': '1999-01-01'}},
                                  {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
                                  {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
         self.assertEqual(replies[0]['result']['protocolVersion'], mcp_stdio.LATEST)
         listed = replies[1]['result']['tools']
-        self.assertEqual([tool['name'] for tool in listed], ['ask_peers', 'publish_entry', 'peer_status'])
+        self.assertEqual([tool['name'] for tool in listed], ['ask_peers', 'publish_entry', 'peer_status', 'ask_machine'])
         self.assertTrue(all(tool['inputSchema']['additionalProperties'] is False for tool in listed))
         text = json.dumps(listed).lower()
         for word in ('claude', 'codex', 'gpt', 'approve', 'revoke', 'register'):

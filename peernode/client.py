@@ -15,7 +15,7 @@ import ssl
 import threading
 import time
 
-from . import exchange, store
+from . import exchange, statuses, store
 from .crypto import NETWORK, PeerError
 from .node import read_config
 from .tls import client_context, handshake, peer_identity, read_line, write_all
@@ -85,17 +85,19 @@ def candidates(node, db, mine=None):
     return chosen[:MAX_PEERS]
 
 
-def request_for(node, name):
-    """The caller's line: network chain, then this machine's own published entries, above what `name` reported."""
+def request_for(node, name, own=None):
+    """The caller's line: network chain, then this machine's own published entries, above what `name` reported,
+    and the status records (own record `own`, signed once per call, plus the held ones; never `name`'s own)."""
     with closing(store.connect(node.folder / 'peer.sqlite3')) as db:
         reported = store.peer_have(db, name)
         entries, certs = exchange.outgoing(db, reported, [NETWORK, node.name])
+        records, certs = statuses.outgoing(db, own, name, certs)
         message = {'v': 1, 'to': name, 'have': store.have(db), 'entries': entries, 'certs': certs,
-                   'offer': store.own_offer(db, read_config(node.folder))}
+                   'offer': store.own_offer(db, read_config(node.folder)), 'statuses': records}
     return json.dumps(message, separators=(',', ':')).encode('ascii') + b'\n'
 
 
-def talk(node, context, target, deadline, revoked):
+def talk(node, context, target, deadline, revoked, own=None):
     """One exchange's network part; returns (name, fp, answer line) or raises."""
     host, port, expected = target
     remaining = deadline - time.monotonic()
@@ -109,7 +111,7 @@ def talk(node, context, target, deadline, revoked):
         who = peer_identity(tls, revoked)
         if who is None or (expected is not None and who[0] != expected) or who[0] == node.name:
             raise PeerError('refused')
-        write_all(tls, request_for(node, who[0]), deadline)
+        write_all(tls, request_for(node, who[0], own), deadline)
         line = read_line(tls, deadline)
         if line is None:
             raise PeerError('no answer')
@@ -125,12 +127,13 @@ def ask(node, screen=None, mine=None, deadline_seconds=DEADLINE):
     with closing(db):
         targets = candidates(node, db, mine)
         revoked = store.revoked(db)
+        own = statuses.own_record(node, db) if targets else None   # One sign per call, none while idle.
     context, deadline = client_context(node), time.monotonic() + deadline_seconds
     results = [None] * len(targets)
 
     def run(index):
         try:
-            results[index] = talk(node, context, targets[index], deadline, revoked)
+            results[index] = talk(node, context, targets[index], deadline, revoked, own)
         except Exception:   # Any failure of one peer leaves only that peer offline.
             results[index] = None
 
@@ -139,7 +142,7 @@ def ask(node, screen=None, mine=None, deadline_seconds=DEADLINE):
         thread.start()
     for thread in threads:
         thread.join(max(0.0, deadline - time.monotonic()) + 0.5)
-    summary = {'contacted': [], 'offline': [], 'stored': 0}
+    summary, batches = {'contacted': [], 'offline': [], 'stored': 0}, []
     with closing(node.open()) as db:
         for target, outcome in zip(targets, results):
             label = target[2] or '%s:%d' % (target[0], target[1])
@@ -150,16 +153,19 @@ def ask(node, screen=None, mine=None, deadline_seconds=DEADLINE):
                         store.record_peer(db, target[2], ok=False)
                 continue
             try:
-                summary['stored'] += absorb(node, db, outcome, screen)
+                summary['stored'] += absorb(node, db, outcome, screen, batches)
             except Exception:   # One bad answer is that peer's failure; the other answers are still applied.
                 summary['offline'].append(label)
                 continue
             summary['contacted'].append(outcome[0])
+        if batches:   # Every answer's statuses together, newest per name, after all entries are stored.
+            statuses.take(node.applier(db, screen), batches)
     return summary
 
 
-def absorb(node, db, outcome, screen):
-    """Caller: network chain first, re-check the callee, then the member entries it relayed."""
+def absorb(node, db, outcome, screen, batches=None):
+    """Caller: network chain first, re-check the callee, then the member entries it relayed; its status records
+    are added to batches for the merged status check."""
     name, fp, line = outcome
     message = exchange.parse_message(line, request=False)
     if message is None:
@@ -174,6 +180,8 @@ def absorb(node, db, outcome, screen):
         store.record_peer(db, name, message['have'])
     if 'offer' in message:   # An older member sends none: nothing is recorded for it.
         store.record_offer(db, name, message['offer'])
+    if batches is not None and message['statuses']:
+        batches.append((name, message['statuses'], message['certs']))
     return stored
 
 

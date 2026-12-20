@@ -6,8 +6,9 @@ Two modes, each with its own argument list and environment:
   any output when `system/init` shows another tool, a skill, a slash command, a plugin that is not built in or another
   MCP server.
 - OwnRun (section 18.3a): a prompt the owner typed on this machine's own chat page. The owner's own Claude Code with
-  his settings, permission rules, MCP servers, CLAUDE.md and built-in tools, plus the peer-node search; it runs in his
-  home folder and its permission rules decide every tool call.
+  his settings, permission rules, MCP servers, CLAUDE.md and built-in tools, plus the plain peer-node `mcp` server
+  (ask_machine included, never pre-allowed); it runs in his home folder and its permission rules decide every tool
+  call. Each ask_machine tool_use in its assistant events is reported (section 19.3).
 In both the prompt goes on stdin, never in argv. A limit is read only from an error result's own documented text,
 never from text the model wrote; `system/api_retry` is transient and never a limit.
 """
@@ -31,6 +32,8 @@ DEADLINE = 180.0
 OWN_DEADLINE = 600.0   # An own run uses tools, which take longer.
 MAX_EVENT_LINE = 64 * 1024
 TOOL = 'mcp__peer-node__ask_peers'
+OWN_ALLOWED = 'mcp__peer-node__ask_peers,mcp__peer-node__peer_status'   # Never ask_machine (section 19.3).
+ASK_MACHINE = 'mcp__peer-node__ask_machine'
 REQUIRED_TOOLS = frozenset({TOOL})
 OPTIONAL_TOOLS = frozenset({'EndConversation'})
 SETTINGS = {'disableAllHooks': True, 'claudeMdExcludes': ['**'], 'autoMemoryEnabled': False,
@@ -116,12 +119,14 @@ def argv(claude, mcp_command):
 
 
 def owner_argv(claude, mcp_command):
-    """The own run's argument list (section 18.3a): the owner's Claude Code as he runs it himself, plus the peer-node
-    search and one appended line about it. No --restricted, --tools, --strict-mcp-config, permission, settings or
-    turn overrides, so his settings, rules, servers and CLAUDE.md stay in force. Never used for a delegated prompt."""
+    """The own run's argument list (section 18.3a): the owner's Claude Code as he runs it himself, plus the plain
+    peer-node server, ask_peers and peer_status allowed (ask_machine is left to his own rules) and one appended line
+    about it. No --restricted, --tools, --strict-mcp-config, permission, settings or turn overrides, so his settings,
+    rules, servers and CLAUDE.md stay in force. Never used for a delegated prompt."""
     mcp = {'mcpServers': {'peer-node': {'command': mcp_command[0], 'args': list(mcp_command[1:])}}}
     return [*claude, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-            '--no-session-persistence', '--mcp-config', json.dumps(mcp), '--append-system-prompt', OWN_SYSTEM_PROMPT]
+            '--no-session-persistence', '--mcp-config', json.dumps(mcp), '--allowedTools', OWN_ALLOWED,
+            '--append-system-prompt', OWN_SYSTEM_PROMPT]
 
 
 def command(pinned):
@@ -129,8 +134,11 @@ def command(pinned):
     return [pinned['path']]
 
 
-def mcp_command(script, folder, exchange=True):
-    """The node's own MCP server for a run: search only; delegated prompts search the cache without exchanging."""
+def mcp_command(script, folder, exchange=True, plain=False):
+    """The node's own MCP server for a run: a delegated run gets the search only (`mcp --chat`, and
+    `--no-exchange` to search the cache without exchanging); the own run gets the plain server (plain=True)."""
+    if plain:
+        return [sys.executable, '-I', '-B', str(script), '--folder', str(folder), 'mcp']
     return [sys.executable, '-I', '-B', str(script), '--folder', str(folder), 'mcp', '--chat'] + (
         [] if exchange else ['--no-exchange'])
 
@@ -244,6 +252,21 @@ def _stop_signal(number, frame):
     raise SystemExit(0)
 
 
+def asked_names(event):
+    """The `name` of every ask_machine tool_use in an assistant event (`-` when not a member name); a call the
+    owner's rules then refuse is listed too."""
+    message = event.get('message')
+    content = message.get('content') if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return []
+    names = []
+    for item in content:
+        if isinstance(item, dict) and item.get('type') == 'tool_use' and item.get('name') == ASK_MACHINE:
+            given = item.get('input').get('name') if isinstance(item.get('input'), dict) else None
+            names.append(given if isinstance(given, str) and re.fullmatch(r'[a-z0-9-]{1,40}', given) else '-')
+    return names
+
+
 def assistant_words(event):
     """The text of an assistant event (the model's whole turn), which a limit line must not come from either."""
     message = event.get('message')
@@ -265,6 +288,7 @@ class Run:
         self.command, self.folder, self.prompt = self._argv(claude, mcp_command), folder, prompt
         self.deadline, self.environ, self.killer, self.clock = deadline, environ, killer, clock
         self.status, self.until, self.process, self.halted = 'failed', None, None, False
+        self.on_asked = None   # OwnRun only: called with each ask_machine target the run's model calls.
 
     def _argv(self, claude, mcp_command):
         return argv(claude, mcp_command)
@@ -356,6 +380,8 @@ class Run:
                         yield text
                 elif kind == 'assistant':
                     streamed.append('\n' + assistant_words(event) + '\n')   # Never yielded: the deltas carry it.
+                    for name in asked_names(event) if self.on_asked else ():
+                        self.on_asked(name)
                 elif kind == 'result':
                     result = event
             self.status = self._judge(checked, result, ''.join(streamed))
@@ -392,9 +418,10 @@ class OwnRun(Run):
     checks_init = False
 
     def __init__(self, claude, mcp_command, prompt, deadline=OWN_DEADLINE, environ=None, killer=kill_tree,
-                 clock=time.monotonic, home=None):
+                 clock=time.monotonic, home=None, on_asked=None):
         super().__init__(claude, mcp_command, str(home or Path.home()), prompt, deadline=deadline,
                          environ=environ, killer=killer, clock=clock)
+        self.on_asked = on_asked
 
     def _argv(self, claude, mcp_command):
         return owner_argv(claude, mcp_command)

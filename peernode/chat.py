@@ -410,7 +410,8 @@ class Handler(BaseHTTPRequestHandler):
             emit({'t': 'session', 'id': session})
             done, exchanged, wired = False, False, wire_size(context([], text, '')) <= MAX_WIRE
             if pick.local_ready(member):
-                status, until = self.local(member, context(earlier, text, machine), attempt('local'), stopped)
+                status, until = self.local(member, context(earlier, text, machine), attempt('local'), stopped,
+                                           lambda name: emit({'t': 'asked', 'name': name}))
                 done = bool(parts) or status not in pick.SKIPPED
             if not done and not stopped() and wired:
                 found, exchanged = pick.members(member)
@@ -451,7 +452,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         emit({'t': 'done', 'status': status, **({'until': until} if until else {})})
 
-    def local(self, member, prompt, on_text, stopped):
+    def local(self, member, prompt, on_text, stopped, on_asked=None):
         """This machine's Claude Code as the owner runs it himself (section 18.3a), one run at a time per machine (shared
         with delegated prompts, which stay locked down in server.py)."""
         found = member.config.get('assistant') or {}
@@ -460,8 +461,8 @@ class Handler(BaseHTTPRequestHandler):
         with lock.try_hold(member.folder / assistant.RUN_LOCK) as held:
             if not held:
                 return 'busy', None
-            run = assistant.OwnRun(assistant.command(found), assistant.mcp_command(self.server.script, member.folder),
-                                   prompt)
+            run = assistant.OwnRun(assistant.command(found), assistant.mcp_command(
+                self.server.script, member.folder, plain=True), prompt, on_asked=on_asked)
             self.server.run, sent = run, 0
             try:
                 with closing(run.events(stopped=stopped)) as chunks:

@@ -17,7 +17,7 @@ import ssl
 import threading
 import time
 
-from . import assistant, exchange, lock, store
+from . import assistant, exchange, lock, statuses, store
 from .crypto import NETWORK, PeerError
 from .node import read_config
 from .tls import handshake, peer_identity, read_line, server_context, write_all
@@ -195,6 +195,9 @@ class Server:
                 if answer is None:
                     return False
                 write_all(tls, answer, time.monotonic() + self.deadline)
+                if message['statuses']:   # Verified after the answer is written (section 7 step 0).
+                    statuses.take(self.node.applier(db, self.screen), [(who[0], message['statuses'],
+                                                                        message['certs'])])
                 return True
         finally:
             tls.close()
@@ -280,6 +283,7 @@ def respond(node, db, message, who, screen):
     if 'offer' in message:   # An older member sends none: nothing is recorded for it.
         store.record_offer(db, name, message['offer'])   # Only the direct, TLS-authenticated caller's own offer.
     entries, certs = exchange.outgoing(db, message['have'], exchange.relay_authors(db, exclude={name}))
+    records, certs = statuses.outgoing(db, statuses.own_record(node, db), name, certs)   # One sign at most.
     answer = {'have': store.have(db), 'entries': entries, 'certs': certs,
-              'offer': store.own_offer(db, read_config(node.folder))}
+              'offer': store.own_offer(db, read_config(node.folder)), 'statuses': records}
     return json.dumps(answer, separators=(',', ':')).encode('ascii') + b'\n'

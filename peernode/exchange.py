@@ -5,6 +5,8 @@ holds them; the receiver verifies only the batch head) or {"stub": {node, seq, h
 Every request and answer carries the sender's own offer {state, until} (never relayed); a message from an older member
 without one is still read, and no offer is recorded for it. A delegated prompt is a second request shape
 {v, to, kind: "prompt", text} on its own connection; the host answers JSON lines (section 18.5).
+Every request and answer also carries `statuses` (section 19): signed status records {status, sig, fp} of members,
+at most 19, one per name; a line without them (an older member) is read and records nothing.
 """
 import hashlib
 import json
@@ -23,6 +25,13 @@ TOPIC = re.compile(r'[a-z0-9-]{1,40}')
 MAX_PROMPT_LINE = 64 * 1024
 MAX_TEXT_LINE = 8 * 1024
 OFFER_STATES = ('open', 'limited', 'off')
+MAX_STATUSES = 19
+MAX_SESSIONS = 20
+MAX_RECORD = 3 * 1024   # One wire status record {status, sig, fp} as sent.
+STATUS_RESERVE = 96 * 1024   # Of the line, for status records and the certificates added only for them.
+MAX_CERTS = 40 + MAX_STATUSES
+FOLDER = re.compile(r'~|-|[A-Za-z0-9._-]{1,40}')
+CLIENT = re.compile(r'-|[A-Za-z0-9._-]{1,40}')
 DONE_STATES = ('ok', 'stopped', 'failed', 'limited', 'busy', 'off')
 
 
@@ -93,6 +102,33 @@ def parse_wire(item):
     return entry['node'], entry['seq'], digest(entry), entry['prev'], entry, sig, fp
 
 
+def compact(value):
+    return json.dumps(value, separators=(',', ':'), ensure_ascii=True)
+
+
+def valid_session(item):
+    return (isinstance(item, dict) and set(item) == {'folder', 'client', 'since'} and isinstance(item['folder'], str)
+            and FOLDER.fullmatch(item['folder']) is not None and isinstance(item['client'], str)
+            and CLIENT.fullmatch(item['client']) is not None and _int(item['since'], 0, 10 ** 11))
+
+
+def valid_status(status):
+    """A member's status about itself: exact keys, kind status, screened session rows (no free text)."""
+    return (isinstance(status, dict) and set(status) == {'v', 'kind', 'name', 'at', 'busy', 'sessions'}
+            and _version_one(status['v']) and status['kind'] == 'status' and isinstance(status['name'], str)
+            and status['name'] != NETWORK and NAME.fullmatch(status['name']) is not None
+            and _int(status['at'], 0, 10 ** 11) and isinstance(status['busy'], bool)
+            and isinstance(status['sessions'], list) and len(status['sessions']) <= MAX_SESSIONS
+            and all(valid_session(item) for item in status['sessions']))
+
+
+def valid_status_record(record):
+    return (isinstance(record, dict) and set(record) == {'status', 'sig', 'fp'} and valid_status(record['status'])
+            and isinstance(record['sig'], str) and SIG.fullmatch(record['sig']) is not None
+            and isinstance(record['fp'], str) and HEX.fullmatch(record['fp']) is not None
+            and len(compact(record)) <= MAX_RECORD)
+
+
 def valid_offer(offer):
     """A sender's offer about itself only: {state, until}; it names no member, so it cannot speak for another."""
     return (isinstance(offer, dict) and set(offer) == {'state', 'until'} and offer['state'] in OFFER_STATES
@@ -109,8 +145,9 @@ def _json(line, limit):
 
 
 def parse_message(line, request):
-    """The decoded message or None. request: {v, to, have, entries, certs, offer} or the prompt shape
-    {v, to, kind, text} (at most 64 KiB); answer: {have, entries, certs, offer}. offer may be absent (older member)."""
+    """The decoded message or None. request: {v, to, have, entries, certs, offer, statuses} or the prompt shape
+    {v, to, kind, text} (at most 64 KiB); answer: {have, entries, certs, offer, statuses}. offer and statuses may be
+    absent (older member); a missing statuses list reads as empty."""
     message = _json(line, MAX_LINE)
     if request and isinstance(message, dict) and message.get('kind') == 'prompt':
         if (len(line) > MAX_PROMPT_LINE or set(message) != {'v', 'to', 'kind', 'text'} or not _version_one(message['v'])
@@ -118,15 +155,18 @@ def parse_message(line, request):
             return None
         return message
     keys = {'v', 'to', 'have', 'entries', 'certs'} if request else {'have', 'entries', 'certs'}
-    if not isinstance(message, dict) or set(message) - {'offer'} != keys or (
+    if not isinstance(message, dict) or set(message) - {'offer', 'statuses'} != keys or (
             request and (not _version_one(message['v']) or not _author(message['to']))):
         return None
     if 'offer' in message and not valid_offer(message['offer']):
         return None
+    records = message.setdefault('statuses', [])
+    if not isinstance(records, list) or len(records) > MAX_STATUSES or not all(map(valid_status_record, records)):
+        return None
     have, entries, certs = message['have'], message['entries'], message['certs']
     if (not isinstance(have, dict) or len(have) > 64 or not all(_author(k) and _int(v, 0, 10 ** 9) for k, v in have.items())
             or not isinstance(entries, list) or len(entries) > MAX_ENTRIES
-            or not isinstance(certs, dict) or len(certs) > MAX_NETWORK):
+            or not isinstance(certs, dict) or len(certs) > MAX_CERTS):
         return None
     parsed = [parse_wire(item) for item in entries]
     if None in parsed or not all(HEX.fullmatch(fp) and isinstance(pem, str) and len(pem) < 4096
@@ -200,7 +240,7 @@ def outgoing(db, peer_have, authors, own_name=None):
                 continue
             certs[fp] = row['pem']
         trial = items + part
-        if len(json.dumps({'entries': trial, 'certs': certs})) > MAX_LINE - 8192:
+        if len(json.dumps({'entries': trial, 'certs': certs})) > MAX_LINE - 8192 - STATUS_RESERVE:
             certs.pop(fp, None)
             break
         items = trial

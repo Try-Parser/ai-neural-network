@@ -38,7 +38,7 @@ def mcp_lines(python=None):
     spec = {'command': python, 'args': ['-I', '-B', str(SCRIPT), 'mcp']}
     return ('MCP server (no client setting is edited for you):\n'
             'Claude Code:  claude mcp add-json peer-node \'%s\'\n'
-            'Codex (config.toml):\n[mcp_servers.peer-node]\ncommand = %s\nargs = %s\n'
+            'Codex (config.toml):\n[mcp_servers.peer-node]\ncommand = %s\nargs = %s\ntool_timeout_sec = 200\n'
             'Any other MCP client (stdio): "%s" -I -B "%s" mcp\n' % (
                 json.dumps(spec), json.dumps(python), json.dumps(spec['args']), python, SCRIPT))
 
@@ -262,7 +262,7 @@ def cmd_review(args):
 def cmd_status(args):
     if args.web:
         return web.serve(args.folder, args.port)
-    print(status.as_text(status.report(args.folder)))
+    print(status.as_text(status.report(args.folder, live='detail')))
 
 
 def cmd_install(args):

@@ -9,8 +9,9 @@ from pathlib import Path
 import sqlite3
 import time
 
-FORMAT = 4   # 2 added entries.reason (why the screen hid a lesson); 3 added authors.common (fork point);
-#              4 added prompt_usage, meta limited_until and the offer columns of peers (delegated prompts).
+FORMAT = 5   # 2 added entries.reason (why the screen hid a lesson); 3 added authors.common (fork point);
+#              4 added prompt_usage, meta limited_until and the offer columns of peers (delegated prompts);
+#              5 added statuses (members' signed live status, section 19).
 ZERO = '0' * 64
 OFFER_FRESH = 15 * 60
 OFFER_MAX_AHEAD = 8 * 86400   # The weekly limit is the longest documented window.
@@ -33,6 +34,8 @@ CREATE TABLE IF NOT EXISTS peers(name TEXT PRIMARY KEY, last_have TEXT, last_ok 
   failures INTEGER NOT NULL DEFAULT 0, offer TEXT, offer_until INTEGER, offer_seen REAL);
 CREATE TABLE IF NOT EXISTS prompt_usage(day TEXT NOT NULL, member TEXT NOT NULL, served INTEGER NOT NULL,
   PRIMARY KEY(day, member));
+CREATE TABLE IF NOT EXISTS statuses(name TEXT PRIMARY KEY, at INTEGER NOT NULL, fp TEXT NOT NULL,
+  record TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS usage(hour INTEGER PRIMARY KEY, accepted INTEGER NOT NULL, refused INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS serve_state(id INTEGER PRIMARY KEY CHECK(id = 1), pid INTEGER, started REAL, written REAL,
   stopped REAL, connections INTEGER, peak_slots INTEGER);
@@ -214,6 +217,7 @@ def apply_revocation(db, fp, after_seq, now, own=None):
     if db.execute('SELECT 1 FROM revocations WHERE fp=?', (fp,)).fetchone():
         return False   # A repeated revoke is a no-op; the first after_seq stays.
     db.execute('INSERT INTO revocations(fp, after_seq, applied_at) VALUES(?,?,?)', (fp, after_seq, now))
+    db.execute('DELETE FROM statuses WHERE fp=?', (fp,))   # A revoked member's status is never shown or relayed.
     for row in db.execute('SELECT DISTINCT author FROM entries WHERE batch_fp=? AND seq>? AND author IS NOT ?',
                           (fp, after_seq, own)).fetchall():
         db.execute('DELETE FROM entries WHERE author=? AND batch_fp=? AND seq>?', (row['author'], fp, after_seq))
