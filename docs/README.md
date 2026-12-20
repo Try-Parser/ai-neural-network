@@ -36,7 +36,8 @@ Older systems (Debian 11, Ubuntu 20.04, Apple's built-in Python) lack the floor;
    `~/Library/Application Support/peer-node/app`) and prints the next commands. No `PATH`, profile, registry or
    client setting is changed, and nothing is downloaded.
 3. Update: run the same command from a newer tree. A running listener service is stopped and restarted; the data
-   folder `~/.peer-node` is never touched. Restart open MCP sessions afterwards.
+   folder `~/.peer-node` is never touched. Restart open MCP sessions afterwards. Update every member together: a
+   machine on an older version shows as offline to updated machines.
 4. Remove: `peernode.py remove` (it runs `share off` first while sharing, removes the service and the app folder);
    `--purge-data` also deletes the data folder after you type `yes`, and is refused while `network.key.PRIVATE` or
    `issued.json` is there (move them to your offline backup first). Remove the MCP client entries by hand.

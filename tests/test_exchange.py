@@ -20,9 +20,9 @@ class ExchangeTests(unittest.TestCase):
         self.net = fixture.Network(self)
         self.alice, self.bob, self.hub = (self.net.member(name) for name in ('alice', 'bob', 'hub'))
 
-    def test_every_request_and_answer_carries_the_sender_offer(self):
+    def test_the_sender_offer_is_checked_and_an_older_member_may_send_none(self):
         answer = {'have': {}, 'entries': [], 'certs': {}}
-        self.assertIsNone(exchange.parse_message(json.dumps(answer).encode(), request=False))
+        self.assertIsNotNone(exchange.parse_message(json.dumps(answer).encode(), request=False))
         answer['offer'] = {'state': 'limited', 'until': 1}
         self.assertIsNotNone(exchange.parse_message(json.dumps(answer).encode(), request=False))
         request = dict(answer, v=1, to='hub', offer={'state': 'busy', 'until': 0})
@@ -149,6 +149,17 @@ class ExchangeTests(unittest.TestCase):
                      message_line([], {}, to='Bad Name')):
             with self.subTest(line=line[:30]):
                 self.assertIsNone(exchange.parse_message(line, request=b'"to"' in line))
+
+    def test_a_json_true_is_never_version_1(self):
+        request = {'v': True, 'to': 'bob', 'have': {}, 'entries': [], 'certs': {}, 'offer': {'state': 'off', 'until': 0}}
+        prompt = {'v': True, 'to': 'bob', 'kind': 'prompt', 'text': 'hello'}
+        for message in (request, prompt):
+            with self.subTest(kind=message.get('kind', 'exchange')):
+                self.assertIsNone(exchange.parse_message(json.dumps(message).encode(), request=True))
+                self.assertIsNotNone(exchange.parse_message(json.dumps(dict(message, v=1)).encode(), request=True))
+        entry = {'v': 1, 'node': 'alice', 'seq': 1, 'prev': '0' * 64, 'kind': 'lesson', 'topic': 'a', 'text': 'b'}
+        self.assertTrue(exchange.valid_entry(entry))
+        self.assertFalse(exchange.valid_entry(dict(entry, v=True)))
 
 
 if __name__ == '__main__':

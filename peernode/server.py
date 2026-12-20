@@ -267,7 +267,8 @@ def respond(node, db, message, who, screen):
     app.apply_members(groups, message['certs'], sender=name)
     with store.transaction(db):
         store.record_peer(db, name, message['have'])
-    store.record_offer(db, name, message['offer'])   # Only the direct, TLS-authenticated caller's own offer.
+    if 'offer' in message:   # An older member sends none: nothing is recorded for it.
+        store.record_offer(db, name, message['offer'])   # Only the direct, TLS-authenticated caller's own offer.
     entries, certs = exchange.outgoing(db, message['have'], exchange.relay_authors(db, exclude={name}))
     answer = {'have': store.have(db), 'entries': entries, 'certs': certs,
               'offer': store.own_offer(db, read_config(node.folder))}

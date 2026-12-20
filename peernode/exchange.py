@@ -2,8 +2,9 @@
 
 Wire entry: {"entry": {v, node, seq, prev, kind, ...}, "sig": base64, "fp": sha256} (sig and fp wherever the sender
 holds them; the receiver verifies only the batch head) or {"stub": {node, seq, hash, prev}} for a text-less entry.
-Every request and answer carries the sender's own offer {state, until} (never relayed). A delegated prompt is a second
-request shape {v, to, kind: "prompt", text} on its own connection; the host answers JSON lines (section 18.5).
+Every request and answer carries the sender's own offer {state, until} (never relayed); a message from an older member
+without one is still read, and no offer is recorded for it. A delegated prompt is a second request shape
+{v, to, kind: "prompt", text} on its own connection; the host answers JSON lines (section 18.5).
 """
 import hashlib
 import json
@@ -41,9 +42,13 @@ def _int(value, low, high):
     return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
+def _version_one(value):
+    return _int(value, 1, 1)   # true == 1 in Python; a JSON true is not version 1.
+
+
 def valid_entry(entry):
     """Strict schema; kinds lesson, address and revoke (revoke only on the network chain)."""
-    if not isinstance(entry, dict) or entry.get('v') != 1 or not _author(entry.get('node')):
+    if not isinstance(entry, dict) or not _version_one(entry.get('v')) or not _author(entry.get('node')):
         return False
     if not _int(entry.get('seq'), 1, 10 ** 9) or not isinstance(entry.get('prev'), str) or not HEX.fullmatch(entry['prev']):
         return False
@@ -105,17 +110,18 @@ def _json(line, limit):
 
 def parse_message(line, request):
     """The decoded message or None. request: {v, to, have, entries, certs, offer} or the prompt shape
-    {v, to, kind, text} (at most 64 KiB); answer: {have, entries, certs, offer}."""
+    {v, to, kind, text} (at most 64 KiB); answer: {have, entries, certs, offer}. offer may be absent (older member)."""
     message = _json(line, MAX_LINE)
     if request and isinstance(message, dict) and message.get('kind') == 'prompt':
-        if (len(line) > MAX_PROMPT_LINE or set(message) != {'v', 'to', 'kind', 'text'} or message['v'] != 1
+        if (len(line) > MAX_PROMPT_LINE or set(message) != {'v', 'to', 'kind', 'text'} or not _version_one(message['v'])
                 or not _author(message['to']) or not isinstance(message['text'], str) or not message['text']):
             return None
         return message
-    keys = {'v', 'to', 'have', 'entries', 'certs', 'offer'} if request else {'have', 'entries', 'certs', 'offer'}
-    if not isinstance(message, dict) or set(message) != keys or (request and (message['v'] != 1 or not _author(message['to']))):
+    keys = {'v', 'to', 'have', 'entries', 'certs'} if request else {'have', 'entries', 'certs'}
+    if not isinstance(message, dict) or set(message) - {'offer'} != keys or (
+            request and (not _version_one(message['v']) or not _author(message['to']))):
         return None
-    if not valid_offer(message['offer']):
+    if 'offer' in message and not valid_offer(message['offer']):
         return None
     have, entries, certs = message['have'], message['entries'], message['certs']
     if (not isinstance(have, dict) or len(have) > 64 or not all(_author(k) and _int(v, 0, 10 ** 9) for k, v in have.items())
