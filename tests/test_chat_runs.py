@@ -99,7 +99,8 @@ class ChatRunTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         pid = int(pidfile.read_text())
-        self.server.server_close()   # What Ctrl+C runs (serve's finally).
+        self.server.shutdown()       # Ctrl+C ends serve_forever, then serve's finally closes the server.
+        self.server.server_close()
         deadline = time.monotonic() + 10
         while alive(pid) and time.monotonic() < deadline:
             time.sleep(0.2)

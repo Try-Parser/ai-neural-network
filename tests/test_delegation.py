@@ -66,6 +66,13 @@ class DelegationTests(unittest.TestCase):
         connection.close()
         return response.status, data
 
+    def settle(self):
+        """Wait until no slot of the host is busy (its store closed), as a stopped run ends within seconds."""
+        started = time.monotonic()
+        while self.listener.busy:
+            self.assertLess(time.monotonic() - started, 20, 'the host kept a slot after the run ended')
+            time.sleep(0.2)
+
     def stored(self):
         with closing(self.page.sessions.connect()) as db:
             return [dict(row) for row in db.execute('SELECT * FROM messages ORDER BY session, seq')]
@@ -111,6 +118,7 @@ class DelegationTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         self.assertEqual([(row['target'], row['status']) for row in answers], [('hub', 'stopped')])
+        self.settle()
 
     def test_serve_stopping_ends_a_delegated_run_and_its_children(self):
         pidfile = Path(tempfile.mkdtemp()) / 'grandchild.pid'
@@ -129,6 +137,7 @@ class DelegationTests(unittest.TestCase):
             time.sleep(0.2)
         self.assertFalse(alive(pid), 'a grandchild of the CLI outlived serve')
         thread.join(30)
+        self.settle()
 
     def test_an_older_member_without_an_offer_still_exchanges_and_nothing_is_recorded(self):
         old_request = {'v': 1, 'to': 'hub', 'have': {}, 'entries': [], 'certs': {}}
