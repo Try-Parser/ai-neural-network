@@ -226,10 +226,12 @@ class Run:
                  clock=time.monotonic):
         self.command, self.folder, self.prompt = argv(claude, mcp_command), folder, prompt
         self.deadline, self.environ, self.killer, self.clock = deadline, environ, killer, clock
-        self.status, self.until, self.process = 'failed', None, None
+        self.status, self.until, self.process, self.halted = 'failed', None, None, False
 
     def stop(self):
-        """End the whole process tree now (the owning server is shutting down); harmless when nothing runs."""
+        """End the whole process tree now (the owning server is shutting down); harmless when nothing runs. Before the
+        CLI starts it marks the run halted, so events() never starts it or stops it straight after it starts."""
+        self.halted = True
         process = self.process
         if process is not None and process.poll() is None:
             self.killer(process)
@@ -262,6 +264,9 @@ class Run:
     def events(self, stopped=lambda: False):
         os.makedirs(self.folder, exist_ok=True)
         end = self.clock() + self.deadline
+        if self.halted:
+            self.status = 'stopped'
+            return
         options = {} if sys.platform == 'win32' else {'start_new_session': True}
         try:
             self.process = subprocess.Popen(self.command, cwd=str(self.folder),
@@ -277,7 +282,7 @@ class Run:
         checked, streamed, result = False, [], None
         try:
             while True:
-                if stopped():
+                if self.halted or stopped():
                     self.status = 'stopped'
                     return
                 if self.clock() >= end:

@@ -186,6 +186,26 @@ class ConnectorTests(unittest.TestCase):
             time.sleep(0.2)
         self.assertFalse(alive(pid), 'a grandchild of the CLI outlived Stop')
 
+    def test_a_stop_before_or_while_the_cli_starts_halts_the_run(self):
+        environ, _, folder = fc.plan(self, [fc.init_event(), fc.text('never')], hold=60)
+        run = assistant.Run(fc.FAKE_COMMAND, ['m'], folder / 'run', 'p', deadline=5, environ=environ)
+        run.stop()   # The page closed before events() started the CLI: it never starts.
+        self.assertEqual((list(run.events()), run.status, run.process), ([], 'stopped', None))
+        run = assistant.Run(fc.FAKE_COMMAND, ['m'], folder / 'run', 'p', deadline=5, environ=environ)
+        real, calls = subprocess.Popen, []
+
+        def popen(*args, **options):   # The stop lands between the halted check and Popen (the start race).
+            if not calls:
+                calls.append(run.stop())
+            return real(*args, **options)
+
+        started = time.monotonic()
+        with patch.object(assistant.subprocess, 'Popen', popen):
+            chunks = list(run.events())
+        self.assertEqual((chunks, run.status), ([], 'stopped'))
+        self.assertIsNotNone(run.process.poll())
+        self.assertLess(time.monotonic() - started, 4)
+
     def test_windows_stop_runs_taskkill_with_the_exact_argument_list(self):
         process, runner = Mock(pid=4321), Mock()
         process.poll.return_value = None
