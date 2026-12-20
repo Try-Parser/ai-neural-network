@@ -188,6 +188,12 @@ def absorb(node, db, outcome, screen, batches=None):
     return stored
 
 
+def prompt_line(name, text):
+    """The prompt as it goes on the wire (escaped JSON, without the newline); the host refuses one over
+    exchange.MAX_PROMPT_LINE bytes."""
+    return json.dumps({'v': 1, 'to': name, 'kind': 'prompt', 'text': text}, separators=(',', ':')).encode('ascii')
+
+
 def prompt(node, name, text, on_text, stopped=lambda: False, deadline_seconds=PROMPT_DEADLINE):
     """Send one prompt to member `name`; on_text gets each answer chunk; returns the host's done status, or
     'unreachable' when the prompt never left this machine (no route, no connection, no handshake with that member)."""
@@ -213,8 +219,7 @@ def prompt(node, name, text, on_text, stopped=lambda: False, deadline_seconds=PR
             return UNREACHABLE
         if who is None or who[0] != name:
             return UNREACHABLE
-        line = json.dumps({'v': 1, 'to': name, 'kind': 'prompt', 'text': text}, separators=(',', ':'))
-        write_all(tls, line.encode('ascii') + b'\n', time.monotonic() + DEADLINE)
+        write_all(tls, prompt_line(name, text) + b'\n', time.monotonic() + DEADLINE)
         return _relay(node, tls, name, on_text, stopped, end)
     except (OSError, ssl.SSLError, TimeoutError, ValueError):
         return 'failed'

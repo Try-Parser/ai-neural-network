@@ -1,5 +1,6 @@
 """ask_machine, peer_status with members' statuses, the readers of the live view, the own run's plain server, and two
 members over real TLS that see each other's status and ask each other (sections 13, 19.3)."""
+import contextlib
 from contextlib import closing
 from http.client import HTTPConnection
 import io
@@ -75,6 +76,8 @@ class AskMachineTests(Base):
             self.assertTrue(failed and 'schema' in text)
             text, failed = self.ask('Hub')
             self.assertTrue(failed and 'schema' in text)
+            text, failed = self.ask('hub', '\U0001F600' * 8000)   # 8,000 characters, about 96 KB escaped.
+            self.assertTrue(failed and 'over 64 KiB' in text)
 
     def test_busy_limited_and_off_are_returned_after_one_send_never_another_member(self):
         carol = self.net.member('carol')
@@ -142,6 +145,25 @@ class PeerStatusTests(Base):
                 db.execute("UPDATE meta SET value=? WHERE key='status_refresh'", (str(time.time() - 121),))
             self.server.peer_status()
             self.assertEqual(len(calls), 2)   # The last exchange is fresh.
+
+    def test_two_processes_that_both_find_the_refresh_due_refresh_once(self):
+        send(self.hub, self.alice, [record(self.hub)])
+        calls, real = [], store.transaction
+
+        @contextlib.contextmanager
+        def raced(db):   # Another process refreshed between this one's check and its write.
+            if not calls:
+                calls.append('other')
+                with real(db):
+                    db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('status_refresh', ?)",
+                               (str(time.time()),))
+            with real(db):
+                yield db
+
+        with patch.object(store, 'transaction', raced), \
+                patch.object(client, 'ask', lambda node, screen: calls.append('ask') or {}):
+            self.server.peer_status()
+        self.assertEqual(calls, ['other'])
 
     def test_the_status_page_shows_busy_session_count_and_age_only(self):
         rows = [{'folder': 'hidden-folder-name', 'client': 'hidden-client-name', 'since': 1}]

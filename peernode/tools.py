@@ -13,7 +13,7 @@ import re
 import sys
 import time
 
-from . import client, mcp_stdio, sessions, status, statuses, store
+from . import client, exchange, mcp_stdio, sessions, status, statuses, store
 from .crypto import PeerError, member_name
 
 SERVER_INFO = {'name': 'peer-node', 'version': '1.0.0'}
@@ -137,7 +137,11 @@ class Tools:
             row = db.execute('SELECT value FROM meta WHERE key=?', (REFRESH_KEY,)).fetchone()
             if now - last <= REFRESH_AFTER or (row and 0 <= now - float(row[0]) <= REFRESH_AFTER):
                 return
-            with store.transaction(db):
+            with store.transaction(db):   # Read again under the write lock: two processes never both refresh.
+                now = time.time()   # Taken again: the other process's stamp is earlier than this one.
+                row = db.execute('SELECT value FROM meta WHERE key=?', (REFRESH_KEY,)).fetchone()
+                if row and 0 <= now - float(row[0]) <= REFRESH_AFTER:
+                    return
                 db.execute('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)', (REFRESH_KEY, str(now)))
         try:
             client.ask(self.node, self.screen())
@@ -148,6 +152,9 @@ class Tools:
         """One prompt to one named listening member over the 18.5 connection; never another member, never again."""
         if name == self.node.name:
             return 'Refused: %s is this machine; answer here instead.' % name, True
+        if len(client.prompt_line(name, prompt)) > exchange.MAX_PROMPT_LINE:
+            return ('Refused: the prompt is over 64 KiB once encoded for sending (characters outside ASCII take up '
+                    'to 12 bytes each); shorten it.'), True
         try:
             self.node.require_member()
             with closing(self.node.open()) as db:
@@ -171,17 +178,17 @@ class Tools:
             return
         info = params.get('clientInfo') if isinstance(params, dict) else None
         try:
+            screen = self.screen()
+            screen.publish_ready()   # The folder name is screened only with a readable forbidden-terms file.
+        except PeerError:
+            screen = sessions.UNSCREENED   # Still listed, with the folder as `-`.
+        try:
             self.session = sessions.Registration(self.node.folder, os.getcwd(),
                                                  info.get('name') if isinstance(info, dict) else None, screen)
         except (OSError, PeerError):
             self.session = None   # Runs unlisted.
 
     def close(self):
-        try:
-            screen = self.screen()
-            screen.publish_ready()   # The folder name is screened only with a readable forbidden-terms file.
-        except PeerError:
-            screen = sessions.UNSCREENED   # Still listed, with the folder as `-`.
         if self.session is not None:
             self.session.close()
 
