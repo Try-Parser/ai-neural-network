@@ -2,8 +2,9 @@
 
 One run = one `claude -p` with the exact argument list below: no built-in tool, no user or project settings, no other
 MCP server, the peer-node search as the only tool. The prompt goes on stdin, never in argv. The run is stopped before
-any output when `system/init` shows another tool, a plugin that is not built in or another MCP server. A limit is read
-only from the documented result texts; `system/api_retry` is transient and never a limit.
+any output when `system/init` shows another tool, a skill, a slash command, a plugin that is not built in or another
+MCP server. A limit is read only from an error result's own documented text, never from text the model wrote;
+`system/api_retry` is transient and never a limit.
 """
 from datetime import datetime, timedelta
 import json
@@ -166,10 +167,13 @@ def next_reset(text, now):
     return int(when.timestamp())
 
 
-def limit_until(text, now):
-    """Unix time the documented limit text ends, or None when the text is not a documented limit."""
+def limit_until(text, now, streamed=''):
+    """Unix time the documented limit text ends, or None when the text is not a documented limit. A line that also
+    appears in the text the model streamed is the model's own words, never a limit."""
     for line in (text or '').splitlines():
         line = line[len('API Error: '):] if line.startswith('API Error: ') else line
+        if streamed and line.strip() and line.strip() in streamed:
+            continue
         plan = PLAN_LIMIT.match(line)
         if plan:
             return next_reset(plan['time'], now) or int(now) + NO_TIME
@@ -197,6 +201,9 @@ def kill_tree(process, run=subprocess.run):
         pass
 
 
+_END = object()   # End of the event stream (a JSON line may decode to None, which is not the end).
+
+
 class Run:
     """One assistant run. Iterate events() for text chunks; afterwards status is ok|stopped|failed|limited."""
 
@@ -205,6 +212,12 @@ class Run:
         self.command, self.folder, self.prompt = argv(claude, mcp_command), folder, prompt
         self.deadline, self.environ, self.killer, self.clock = deadline, environ, killer, clock
         self.status, self.until, self.process = 'failed', None, None
+
+    def stop(self):
+        """End the whole process tree now (the owning server is shutting down); harmless when nothing runs."""
+        process = self.process
+        if process is not None and process.poll() is None:
+            self.killer(process)
 
     def _read(self, out, events):
         try:
@@ -222,7 +235,7 @@ class Run:
                     continue
         except (OSError, ValueError):
             pass
-        events.put(None)
+        events.put(_END)
 
     def _write(self):
         try:
@@ -246,7 +259,7 @@ class Run:
         events = queue.Queue()
         threading.Thread(target=self._read, args=(self.process.stdout, events), daemon=True).start()
         threading.Thread(target=self._write, daemon=True).start()
-        checked, last_text, result = False, '', None
+        checked, streamed, result = False, [], None
         try:
             while True:
                 if stopped():
@@ -259,7 +272,7 @@ class Run:
                     event = events.get(timeout=1.0)   # The 1 s readability check of the caller between events.
                 except queue.Empty:
                     continue
-                if event is None:
+                if event is _END:
                     break
                 if not isinstance(event, dict):
                     continue
@@ -276,14 +289,11 @@ class Run:
                         if not checked:
                             self.status = 'failed'   # Output before a checked init: stopped before any output.
                             return
+                        streamed.append(text)
                         yield text
-                elif kind == 'assistant' and isinstance(event.get('message'), dict):
-                    texts = [part.get('text', '') for part in event['message'].get('content') or []
-                             if isinstance(part, dict) and part.get('type') == 'text']
-                    last_text = ''.join(texts) or last_text
                 elif kind == 'result':
                     result = event
-            self.status = self._judge(checked, result, last_text)
+            self.status = self._judge(checked, result, ''.join(streamed))
         finally:
             if self.process.poll() is None:
                 self.killer(self.process)
@@ -293,11 +303,17 @@ class Run:
                 pass
             self.process.stdout.close()
 
-    def _judge(self, checked, result, last_text):
+    def _judge(self, checked, result, streamed):
+        """ok on a result that is not an error. A limit only from an error result (never error_max_turns) whose own
+        non-empty text holds a documented limit line the model did not stream; any other error is failed."""
         if not checked or not isinstance(result, dict):
             return 'failed'
-        text = result.get('result') if isinstance(result.get('result'), str) and result.get('result') else last_text
-        self.until = limit_until(text, time.time())
-        if self.until is not None:
-            return 'limited'
-        return 'failed' if result.get('is_error') else 'ok'
+        if not result.get('is_error'):
+            return 'ok'
+        text = result.get('result')
+        if result.get('is_error') is True and result.get('subtype') != MAX_TURNS_SUBTYPE and isinstance(text, str) \
+                and text:
+            self.until = limit_until(text, time.time(), streamed)
+            if self.until is not None:
+                return 'limited'
+        return 'failed'

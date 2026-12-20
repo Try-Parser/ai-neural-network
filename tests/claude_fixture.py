@@ -27,9 +27,17 @@ def text(chunk):
                                               'delta': {'type': 'text_delta', 'text': chunk}}}
 
 
-def result(answer, error=False):
-    return {'type': 'result', 'subtype': 'error_during_execution' if error else 'success', 'is_error': error,
-            'result': answer}
+def result(answer, error=False, subtype=None):
+    event = {'type': 'result', 'subtype': subtype or ('error_during_execution' if error else 'success'),
+             'is_error': error}
+    if answer is not None:
+        event['result'] = answer
+    return event
+
+
+def assistant_text(words):
+    """An assistant message event (the model's whole turn), as the CLI prints it after the deltas."""
+    return {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': words}]}}
 
 
 def plan(test_case, lines, **options):

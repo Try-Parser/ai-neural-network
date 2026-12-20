@@ -126,6 +126,32 @@ class ConnectorTests(unittest.TestCase):
             with self.subTest(other):
                 self.assertIsNone(assistant.limit_until(other, now))
 
+    def test_a_limit_is_read_only_from_an_error_result_never_from_the_model(self):
+        limit = SESSION + '3:45pm'
+        cases = {'success with limit text': ([fc.text(limit), fc.result(limit)], 'ok'),
+                 'turn limit, model-written limit text': ([fc.assistant_text(limit), fc.result(
+                     None, error=True, subtype='error_max_turns')], 'failed'),
+                 'turn limit with the text in result': ([fc.result(limit, True, 'error_max_turns')], 'failed'),
+                 'error result, nothing streamed': ([fc.result(limit, error=True)], 'limited'),
+                 'error result, the line was streamed': ([fc.text('Sure: ' + limit + '\n'), fc.result(
+                     limit, error=True)], 'failed'),
+                 'error result with no text, model wrote it': ([fc.assistant_text(limit), fc.result(
+                     None, error=True)], 'failed')}
+        for name, (lines, expected) in cases.items():
+            with self.subTest(name):
+                run, _, _ = self.run_plan([fc.init_event()] + lines)
+                self.assertEqual(run.status, expected)
+                self.assertEqual(run.until is not None, expected == 'limited')
+
+    def test_a_null_line_is_ignored_and_a_cli_that_cannot_start_fails(self):
+        run, chunks, _ = self.run_plan([fc.init_event(), None, fc.text('after'), fc.result('after')])
+        self.assertEqual((run.status, chunks), ('ok', ['after']))
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        run = assistant.Run([str(folder / 'no-such-claude')], ['m'], folder / 'run', 'p')
+        self.assertEqual((list(run.events()), run.status), ([], 'failed'))
+        run.stop()   # Nothing started: harmless.
+
     def test_run_outcomes_limited_failed_and_retries(self):
         retry = {'type': 'system', 'subtype': 'api_retry', 'attempt': 1, 'error': 'rate_limit'}
         run, _, _ = self.run_plan([fc.init_event(), retry, retry, fc.text('a'), fc.result('a')])
