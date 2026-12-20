@@ -10,6 +10,7 @@ from contextlib import closing
 import json
 from pathlib import Path
 import re
+import sqlite3
 import sys
 
 from . import assistant, client, identity, node as nodes, server, store
@@ -97,8 +98,11 @@ def network_init(folder, secret, override=False):
 
 
 def check_replace(replace, after_seq):
+    """Before the passphrase is asked and before anything is signed."""
     if (replace is None) != (after_seq is None):
         raise PeerError('--replace and --after-seq go together.')
+    if replace is not None:
+        check_after_seq(after_seq)
 
 
 def register(folder, csr_path, name, secret, replace=None, after_seq=None, confirm=lambda fingerprint: True):
@@ -108,7 +112,13 @@ def register(folder, csr_path, name, secret, replace=None, after_seq=None, confi
     output, row = identity.register(folder, pinned(folder), csr_path, name, secret, replace, confirm)
     lines = ['Signed %s (fingerprint %s). Send it back with network.crt.' % (output, row['fingerprint'])]
     if replace:
-        lines += revoke(folder, normal_fingerprint(replace), after_seq, secret)
+        try:
+            lines += revoke(folder, normal_fingerprint(replace), after_seq, secret)
+        except PeerError as error:   # The new certificate is signed already: say so with the refusal.
+            raise PeerError('%s\nThe old certificate was not revoked: %s' % (lines[0], error)) from None
+        except (OSError, ValueError, sqlite3.Error, store.StoreError) as error:
+            raise PeerError('%s\nThe old certificate was not revoked (a file or the store could not be read or '
+                            'written); run network revoke for it.' % lines[0]) from error
     return lines
 
 

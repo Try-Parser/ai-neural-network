@@ -84,6 +84,31 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertNotIn(b'marker', data)
         self.assertIsNone(fixture.config_of(alice.folder)['share'])
 
+    def test_a_re_key_checks_its_number_before_the_passphrase_and_before_signing(self):
+        self.net.member('alice')
+        old = identity.issued(self.net.owner)[0]
+        crt = (self.net.owner / 'alice.crt').read_bytes()
+        csr = self.net.base / 'alice' / identity.NODE_CSR
+        with patch('getpass.getpass', side_effect=AssertionError('passphrase asked')):
+            code, _, err = terminal(self.cli, '--folder', self.net.owner, 'network', 'register', csr, '--name', 'alice',
+                                    '--replace', old['fingerprint'], '--after-seq', str(10 ** 10))
+        self.assertEqual(code, 2)
+        self.assertIn('--after-seq is a whole number', err)
+        self.assertEqual((self.net.owner / 'alice.crt').read_bytes(), crt)
+        self.assertEqual(identity.issued(self.net.owner), [old])
+
+    def test_a_signed_re_key_keeps_its_signed_line_when_the_revocation_is_refused(self):
+        self.net.member('alice')
+        old = identity.issued(self.net.owner)[0]
+        setup.revoke(self.net.owner, old['fingerprint'], 0, fixture.PASSPHRASE)
+        csr = self.net.base / 'alice' / identity.NODE_CSR
+        code, out, err = terminal(self.cli, '--folder', self.net.owner, 'network', 'register', csr, '--name', 'alice',
+                                  '--replace', old['fingerprint'], '--after-seq', '5')
+        self.assertEqual(code, 2)
+        new = identity.issued(self.net.owner)[-1]
+        self.assertIn('Signed %s (fingerprint %s)' % (self.net.owner / 'alice.crt', new['fingerprint']), out + err)
+        self.assertIn('Already revoked with after_seq 0', err)
+
 
 
 if __name__ == '__main__':
