@@ -194,6 +194,7 @@ async function send(text) {
   say('Sent');
   page.controller = new AbortController();
   updateSend();
+  let frame = 0;
   try {
     const response = await api('/api/send', {session: page.session, text}, page.controller.signal);
     if (response.status === 404 && page.session !== null) {   // Deleted in another tab: the next send starts a chat.
@@ -203,6 +204,11 @@ async function send(text) {
       throw new Error('This chat was deleted in another tab. Try again starts a new chat.');
     }
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'The send was refused.');
+    const draw = () => {   // The answer as Markdown, at most once a frame however fast the text comes.
+      frame = 0;
+      renderMarkdown(textBox, answer.text);
+      $('messages').scrollTop = $('messages').scrollHeight;
+    };
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -229,12 +235,11 @@ async function send(text) {
         } else if (item.t === 'text') {
           const first = !answer.text;
           answer.text += item.d;
-          textBox.textContent = answer.text;
+          if (!frame) frame = requestAnimationFrame(draw);
           if (first) {   // The last machine named wrote it; "AI" appears with the first AI text.
             if (answer.role !== 'search') answer.machine = answer.sent[answer.sent.length - 1] || '';
             caption(node, answer, here());
           }
-          $('messages').scrollTop = $('messages').scrollHeight;
         } else if (item.t === 'done') {
           answer.status = item.status;
           answer.until = item.until;
@@ -250,7 +255,10 @@ async function send(text) {
     } else { answer.reason = error.message; answer.status = answer.status || 'failed'; }
   } finally {
     node.removeAttribute('aria-busy');
-    if (!answer.text) textBox.replaceChildren();
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    if (answer.text) renderMarkdown(textBox, answer.text);   // The last text, also in a tab that drew no frames.
+    else textBox.replaceChildren();
     page.controller = null;
     updateSend();
   }

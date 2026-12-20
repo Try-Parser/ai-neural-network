@@ -144,6 +144,9 @@ checks, read-only, counts only, no form, refreshed on open and on Refresh.
 New chat, the conversation, a prompt box and the answer streamed as it is written. Chats are kept only on this machine
 in `chat.sqlite3` in the data folder (at most 500 chats, 200 messages each, 50 MB; nothing is deleted for you).
 Each start prints the page address with a new key after `#k=`; open that address, and close the tab when `chat` stops.
+Answers and the search card are drawn as Markdown (headings, lists, code, tables, quotes, links) by the page itself,
+offline; links open only for `http://` and `https://` addresses, images show their alt text, and your own messages stay
+plain text.
 
 The node picks who answers each send, in this order; each answer is captioned "Answered by <machine>", and a member
 that was tried first is named too ("Also sent to dave; answered by bob"). After a reload only the machine that

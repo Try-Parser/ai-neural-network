@@ -30,6 +30,7 @@ MAX_MESSAGES, MAX_SESSIONS, MAX_FILE = 200, 500, 50 * 1024 * 1024
 CONCURRENT = 4
 FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js', 'text/javascript; charset=utf-8'),
          '/chat-render.js': ('chat-render.js', 'text/javascript; charset=utf-8'),
+         '/chat-md.js': ('chat-md.js', 'text/javascript; charset=utf-8'),
          '/chat.css': ('chat.css', 'text/css; charset=utf-8')}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
