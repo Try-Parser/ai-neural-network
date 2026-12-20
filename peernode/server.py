@@ -159,9 +159,15 @@ class Server:
         self.listener.close()
 
     def slot(self, sock, accepted_at):
-        accepted = False
+        accepted, counted = False, []
+
+        def accept():   # Counted before the answer is written: the asker may read the count once it has the answer.
+            if not counted:
+                counted.append(True)
+                self.count(True)
+
         try:
-            accepted = self.exchange(sock, accepted_at + self.deadline)
+            accepted = self.exchange(sock, accepted_at + self.deadline, accept)
         except Exception:   # Whatever one connection sends, the slot is freed and serve keeps running.
             accepted = False
         finally:
@@ -169,12 +175,15 @@ class Server:
                 sock.close()
             except OSError:
                 pass
-            with self.lock:
-                self.busy -= 1
-            self.free.release()
-            self.count(accepted)
+            try:
+                if not counted:
+                    self.count(accepted)   # Before the slot reads free, so a waiter on busy sees the count.
+            finally:
+                with self.lock:
+                    self.busy -= 1
+                self.free.release()
 
-    def exchange(self, sock, deadline):
+    def exchange(self, sock, deadline, accept):
         sock.setblocking(False)
         tls = self.context.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
         try:
@@ -188,12 +197,14 @@ class Server:
                 if message is None or message['to'] != self.node.name:
                     return False
                 if message.get('kind') == 'prompt':
+                    accept()
                     return self.answer_prompt(tls, who[0], message['text'], deadline - self.deadline)
                 if self.screen is None and self.screen_factory:
                     self.screen = self.screen_factory()
                 answer = respond(self.node, db, message, who, self.screen)
                 if answer is None:
                     return False
+                accept()
                 write_all(tls, answer, time.monotonic() + self.deadline)
                 if message['statuses']:   # Verified after the answer is written (section 7 step 0).
                     statuses.take(self.node.applier(db, self.screen), [(who[0], message['statuses'],
