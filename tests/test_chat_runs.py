@@ -129,6 +129,23 @@ class ChatRunTests(unittest.TestCase):
         stored = self.rows()[-1]
         self.assertEqual((stored['status'], stored['text']), ('ok', streamed))
 
+    def test_session_ids_outside_1_to_2_63_are_404_and_a_store_error_is_503(self):
+        for path in ('/api/sessions/0', '/api/sessions/%d' % (2 ** 63), '/api/sessions/' + '9' * 30,
+                     '/api/sessions/%d' % (2 ** 63 - 1)):
+            with self.subTest(path):
+                self.assertEqual(self.call('GET', path)[0], 404)
+        for session in (0, -1, 2 ** 63, 2 ** 70, 2 ** 63 - 1):
+            with self.subTest(session):
+                self.assertEqual(self.call('POST', '/api/send', {'session': session, 'text': 'x',
+                                                                 'target': 'search'})[0], 404)
+                deleted = self.call('POST', '/api/delete', {'session': session})[0]
+                self.assertEqual(deleted, 200 if session == 2 ** 63 - 1 else 404)   # The largest id is in range.
+        with patch.object(chat.Sessions, 'start_send', side_effect=sqlite3.OperationalError('database is locked')):
+            status, headers, data = self.call('POST', '/api/send', {'session': None, 'text': 'x', 'target': 'search'})
+        self.assertEqual((status, headers.get('Content-Type')), (503, 'application/json'))
+        self.assertIn('try again', json.loads(data)['error'])
+        self.assertEqual(self.rows(), [])
+
     def test_two_writers_never_share_a_seq(self):
         sessions = chat.Sessions(self.alice.folder)
         with closing(sessions.connect()) as db:

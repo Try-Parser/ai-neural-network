@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS messages(session INTEGER NOT NULL, seq INTEGER NOT NU
   target TEXT NOT NULL, text TEXT NOT NULL, status TEXT, created REAL NOT NULL, PRIMARY KEY(session, seq));
 """
 CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
+MAX_SESSION_ID = 2 ** 63 - 1   # The largest SQLite integer; an id outside 1..this is 404, never an overflow.
 
 
 class Full(Exception):
@@ -126,6 +127,13 @@ class Sessions:
         with immediate(db):
             db.execute('DELETE FROM messages WHERE session=?', (session,))
             db.execute('DELETE FROM sessions WHERE id=?', (session,))
+
+
+def session_id(value):
+    """A session id from JSON or the address: an int (never a bool) in 1..MAX_SESSION_ID, else None."""
+    if isinstance(value, str):
+        value = int(value) if value.isascii() and value.isdigit() and len(value) <= 19 else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_SESSION_ID else None
 
 
 def label(message, machine):
@@ -278,11 +286,11 @@ class Handler(BaseHTTPRequestHandler):
         with closing(sessions.connect()) as db:
             if path == '/api/sessions':
                 return self.json(200, {'sessions': sessions.listing(db)})
-            number = path[len('/api/sessions/'):] if path.startswith('/api/sessions/') else ''
-            if number.isascii() and number.isdigit() and sessions.exists(db, int(number)):
-                row = db.execute('SELECT id, title FROM sessions WHERE id=?', (int(number),)).fetchone()
+            number = session_id(path[len('/api/sessions/'):]) if path.startswith('/api/sessions/') else None
+            if number is not None and sessions.exists(db, number):
+                row = db.execute('SELECT id, title FROM sessions WHERE id=?', (number,)).fetchone()
                 machine = Node(self.server.folder).name or 'this machine'
-                messages = [dict(item, label=label(item, machine)) for item in sessions.messages(db, int(number))]
+                messages = [dict(item, label=label(item, machine)) for item in sessions.messages(db, number)]
                 return self.json(200, {'id': row['id'], 'title': row['title'], 'messages': messages})
         self.answer(404, b'Not found')
 
@@ -348,6 +356,8 @@ class Handler(BaseHTTPRequestHandler):
         session = body.get('session')
         if not isinstance(session, int) or isinstance(session, bool):
             return self.json(400, {'error': 'session is a number.'})
+        if session_id(session) is None:
+            return self.answer(404, b'Not found')
         with closing(self.server.sessions.connect()) as db:
             self.server.sessions.delete(db, session)
         self.json(200, {'deleted': session})
@@ -372,16 +382,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(400, {'error': 'Pick who answers.'})
         if target not in ('local', 'search') and wire_size(context([], text, '')) > MAX_WIRE:
             return self.json(400, {'error': 'This prompt is too long to send to another machine.'})
-        with closing(sessions.connect()) as db:
-            if session is not None and not sessions.exists(db, session):
-                return self.answer(404, b'Not found')
-            earlier = sessions.messages(db, session) if session is not None else []
-            try:
+        if session is not None and session_id(session) is None:
+            return self.answer(404, b'Not found')
+        try:
+            with closing(sessions.connect()) as db:
+                if session is not None and not sessions.exists(db, session):
+                    return self.answer(404, b'Not found')
+                earlier = sessions.messages(db, session) if session is not None else []
                 session = sessions.start_send(db, session, text, target)
-            except Full as error:
-                return self.json(409, {'error': str(error)})
-            if session is None:
-                return self.answer(404, b'Not found')
+        except Full as error:
+            return self.json(409, {'error': str(error)})
+        except sqlite3.Error:
+            return self.json(503, {'error': 'The chat store is busy or unreadable; try again in a moment.'})
+        if session is None:
+            return self.answer(404, b'Not found')
         self.send_response(200)
         for name, value in web.HEADERS.items():
             self.send_header(name, value)
