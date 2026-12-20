@@ -64,6 +64,26 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertEqual(status, 200, answer)   # Its own network, pasted from another copy: joined, anchor unchanged.
         self.assertEqual((self.net.owner / identity.NETWORK_CRT).read_bytes(), anchor)
 
+    def test_a_path_with_shell_characters_is_never_put_in_a_copied_command(self):
+        for name in ('k$(x)y', 'k`x`y', 'k!x'):
+            with self.subTest(name=name):
+                folder = self.net.base / name
+                with self.assertRaises(PeerError) as caught:
+                    setup.command(folder, 'network', 'init')
+                self.assertNotIn(name, str(caught.exception))
+                self.assertEqual(Page(self, folder).state()['create'], '')
+
+    def test_a_pasted_range_is_refused_without_repeating_it(self):
+        with self.assertRaises(PeerError) as caught:
+            allow_ranges('198.51.100.0/24, marker-<b>-91')
+        self.assertNotIn('marker', str(caught.exception))
+        alice = self.net.member('alice')
+        status, data = Page(self, alice.folder).request('/api/settings/share', {
+            'state': 'on', 'mode': 'public', 'host': '127.0.0.1', 'port': 7810, 'allow': 'marker-<b>-91'})
+        self.assertEqual(status, 400)
+        self.assertNotIn(b'marker', data)
+        self.assertIsNone(fixture.config_of(alice.folder)['share'])
+
 
 
 if __name__ == '__main__':

@@ -46,8 +46,9 @@ def mcp_lines(python=None):
 
 def quoted(path):
     text = str(path)
-    if '"' in text or any(ord(char) < 32 for char in text):
-        raise PeerError('A path of this install holds a quote or a control character; type the command yourself.')
+    if any(char in text for char in '"$`!') or any(ord(char) < 32 for char in text):
+        raise PeerError('A path of this install holds a quote, $, `, ! or a control character; type the command '
+                        'yourself.')
     return '"%s"' % text
 
 

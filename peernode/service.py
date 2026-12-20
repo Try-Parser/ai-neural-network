@@ -34,7 +34,8 @@ def allow_ranges(text):
         try:
             ranges.append(str(ipaddress.ip_network(part.strip(), strict=True)))
         except ValueError:
-            raise PeerError('Not an address or range: %s (nothing was changed).' % part.strip()[:60]) from None
+            raise PeerError('An allowed range is not an address or range, for example 198.51.100.0/24 '
+                            '(nothing was changed).') from None
     return ranges
 
 
