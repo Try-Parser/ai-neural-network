@@ -8,7 +8,8 @@ another) reads what other machines shared. Decision record: [ADR 0001](adr/0001-
 
 Nothing crosses machines without the owner at a terminal: a model can only queue a lesson (`publish_entry`), and
 `review` (it refuses without a terminal) decides what is published and what is used locally. Questions asked through
-`ask_peers` never leave the machine.
+`ask_peers` never leave the machine. The one exception is the chat page: a prompt leaves the machine only when you
+press Send with another member named as the target, and only a member whose owner turned `accept on` answers it.
 
 ## Requirements
 
@@ -135,6 +136,37 @@ certificate fingerprint and serial, registration date, address, state, last exch
 hidden), revoked certificates, waiting counts and listener usage for 48 hours. Loopback only, exact Host and Origin
 checks, read-only, counts only, no form, refreshed on open and on Refresh.
 
+## Chat page and delegated prompts
+
+`peernode.py chat [--port N]` serves a chat page on `http://127.0.0.1:8788/` until Ctrl+C: a list of saved chats,
+New chat, the conversation, a prompt box and the answer streamed as it is written. Chats are kept only on this machine
+in `chat.sqlite3` in the data folder (at most 500 chats, 200 messages each, 50 MB; nothing is deleted for you).
+Each start prints the page address with a new key after `#k=`; open that address, and close the tab when `chat` stops.
+
+| Who answers (picked per send; the default is This machine, never a member) | What happens |
+| --- | --- |
+| This machine (Claude) | Your own Claude Code answers with the peer-node search as its only tool |
+| Search shared knowledge | The `ask_peers` search; results are listed as untrusted data, no model runs |
+| A member (shown with its state: open, limited until a time, off, unknown) | The chat goes to that member over its listener and its owner's Claude Code answers; a confirm dialog names the member before the first send of a chat |
+
+Setup is terminal-only:
+
+- `assistant claude` pins the Claude Code CLI found on `PATH` (version 2.1.281 or later); `assistant none` removes
+  it. A machine without Claude Code (Codex only, for example) stays `none`: its page offers search and members, and
+  its own MCP clients keep the peer-node tools.
+- `accept on [--daily N]` lets members send prompts to this machine (off by default; 20 a day unless `N` 1-500
+  says otherwise); `accept off` stops it. Only a listening (`share`) machine can receive prompts. `serve` reads the
+  switch at each prompt, so no restart is needed.
+- A run uses `--restricted`, no built-in tool, no user or project settings, hooks, CLAUDE.md or memory, and no other
+  MCP server; the run is stopped if Claude Code reports any other tool, a plugin that is not built in or another MCP
+  server. A login that comes from an `apiKeyHelper` in your user settings cannot run (user settings are not loaded).
+- A machine is limited after Claude Code reports a usage or spend limit (until the reset it names, else 60 minutes) or
+  after it answered its daily cap (until UTC midnight). A limited or `off` machine refuses prompts at once and keeps
+  exchanging and serving knowledge. Each machine tells its direct peers its own state in every exchange (open,
+  limited, off; older than 15 minutes reads unknown); Refresh on the page runs one exchange.
+- One assistant run at a time per machine, shared by your page and delegated prompts; 180 s per answer. The host keeps
+  counts only (served per member per day), never prompt or answer text.
+
 ## Content safety
 
 Every lesson is screened when queued, when used and when received. Refused: shapes outside topic `[a-z0-9-]{1,40}`
@@ -153,13 +185,15 @@ chains still verify; `review` shows why, never the text.
 | A man in the middle | Only `network.crt` is trusted; the certificate must name the member an address claims |
 | A stolen member key | `revoke --after-seq`, relayed first in every exchange; the member re-keys |
 | A malicious member | Can push misleading lessons (inert until Use), read published entries and withhold relays; cannot forge another member's entries, register or revoke anyone, or make another machine run anything |
-| A local process | The status page is loopback only with Host and Origin checks; any local program can read its counts while it runs |
+| A local process | The status page is loopback only with Host and Origin checks; any local program can read its counts while it runs. The chat page also needs its per-start key on every call, no CORS, no cookie |
+| A member sending prompts | Only to a machine with `accept on`, within its daily cap, one at a time, 180 s; the model there has only the cache search; the answer goes back only to the asker |
 
 ## Resource budget
 
 No timers: `serve` blocks in accept, `mcp` on stdin; `status --web` wakes every 5 s to check for a stop request.
 Network only on a tool call or an incoming exchange; at most 4 OpenSSL calls at once; per author at most 5,000 kept
-bodies and 200 new entries a day after its first sync; at most 20 members; store about 120 MB at most.
+bodies and 200 new entries a day after its first sync; at most 20 members; store about 120 MB at most. `chat` wakes
+every 5 s like `status --web`; no assistant process exists while idle (one starts per Send and ends with the answer).
 
 ## Known limits
 
@@ -172,3 +206,14 @@ run `serve` only while you are logged in. A machine removed while offline leaves
 owner revokes it. The `review` terminal check is met by any program of your user that holds a pseudo-terminal (an
 assistant with shell access counts as you there), and such a program can also edit the learning file directly: the
 check keeps a model's tool call from deciding, not your own programs.
+
+Delegated prompts: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
+(do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name
+and home folder path from answers (`accept on` says so every time). A plan with paid usage credits never reports a
+limit while credits last, so delegated prompts can spend your money up to your spend limit. The host's owner, its
+programs and its assistant provider can read a prompt sent to it. A limit is read only from the documented texts:
+another wording counts as a failed run, an unreadable reset time as 60 minutes; whether a real limit arrives in exactly
+that form is not proven yet. An answer text that itself starts a line with a documented limit text marks the host
+limited. Any program of your user can read `chat.sqlite3`, and the page key while `chat` runs; after `chat` stops,
+another local program can take its port, so close the tab. The restriction rests on Claude Code's flags at 2.1.281;
+the run is stopped when its reported tools, plugins or MCP servers differ.
