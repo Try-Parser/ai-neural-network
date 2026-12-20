@@ -244,8 +244,9 @@ Every change does exactly what its terminal command does (the code is shared, `p
 Create, Register and Revoke give you one command with this install's paths to copy and run in a terminal on the key
 machine (PowerShell on Windows); it asks the passphrase there. `network register` prints the request fingerprint
 again before it signs: compare that terminal line with the member out of band, not the page's copy (a browser
-extension can change a page). Not on the page at all: `review`, `init --rotate`, joining again, and
-`network init --on-listening-machine`.
+extension can change a page). A new key (`init --rotate`) and joining again with a new certificate are also given
+as one command to copy, never run by the page. Not on the page at all: `review` and
+`network init --on-listening-machine`. On the key machine, join (terminal or page) takes only its own network.
 
 ## Content safety
 

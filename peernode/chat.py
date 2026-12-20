@@ -277,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/state':
             return self.json(200, self.state())
         if path == '/api/settings':   # The Settings view (section 20); its actions are POSTs below.
-            return self.json(200, settings_page.state(self.server.folder))
+            return self.json(*settings_page.view(self.server.folder))
         with closing(sessions.connect()) as db:
             if path == '/api/sessions':
                 return self.json(200, {'sessions': sessions.listing(db)})

@@ -3,9 +3,11 @@
 chat.py checks the page key, the exact Host, the Origin, JSON and the size cap before anything here runs. Each action
 calls the same setup function the terminal command calls. No route takes a passphrase: the network key's commands
 (init, register, revoke) are checked here and shown as one line to run in the terminal, never run by the page.
-Join is refused once joined; rotate, re-join, review and --on-listening-machine are not offered at all.
+Join is refused once joined; a new key (init --rotate) and joining again are shown as commands to copy; review and
+--on-listening-machine are not offered at all.
 """
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import threading
@@ -18,10 +20,33 @@ PASSPHRASE_REFUSED = 'The passphrase is typed only in the terminal; no page fiel
 SECRET_WORDS = ('passphrase', 'password', 'secret')
 FAILED = 'The change could not be finished (a file or the store could not be read or written); nothing more was done.'
 WRITES = threading.Lock()   # One settings change at a time on this page (the terminal can still race it: R74).
+READ_FAILED = 'Settings could not be read: a file in the peer folder or its store is unreadable.'
+# The shared setup texts name design codes, flags and command names for the terminal; the page says it plainly.
+PAGE_WORDS = (
+    (re.compile(r' \((?:R\d+(?:, )?)+\)'), ''),
+    (re.compile(r'only a listening machine \(share\)'), 'only a machine that listens'),
+    (re.compile(r'^Run assistant claude first:.*'), 'Choose Claude Code above and press Save assistant.'),
+    (re.compile(r'^--daily is 1 to 500\.'), 'The number of prompts a day is 1 to 500.'),
+    (re.compile(r'^--after-seq is'), 'Keep its entries up to: enter'),
+    (re.compile(r'; serve reads the switch at each prompt\.'), '; the listener reads this at each prompt.'),
+    (re.compile(r'^Seeds: '), 'Machines to contact first: '),
+    (re.compile(r'; it does not listen \(network init --on-listening-machine would have allowed it\)\.'),
+     ', so it does not listen for other machines.'),
+)
+
+
+def plain(text):
+    for pattern, replacement in PAGE_WORDS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _connector():
+    return setup.mcp_lines().rstrip('\n').split('\n')
 
 
 def _init(folder, body):
-    return {'lines': setup.first_init(folder, body.get('name'))}
+    return {'lines': setup.first_init(folder, body.get('name')), 'connector': _connector()}
 
 
 def _assistant(folder, body):
@@ -45,13 +70,13 @@ def _accept(folder, body):
         return {'lines': setup.accept(folder, True, body.get('daily', 20), confirm)}
     except PeerError:
         if shown and not agreed:
-            return {'confirm': shown}
+            return {'confirm': [plain(line) for line in shown]}
         raise
 
 
 def _join(folder, body):
     return {'lines': setup.join_pasted(folder, body.get('certificate'), body.get('networkCertificate'),
-                                       body.get('fingerprint'))}
+                                       body.get('fingerprint')), 'connector': _connector()}
 
 
 def _seeds(folder, body):
@@ -99,11 +124,14 @@ def post(folder, path, body):
     if not WRITES.acquire(blocking=False):
         return 409, {'error': 'Another settings change is still running; try again when it ends.'}
     try:
-        return 200, run(Path(folder), body)
+        answer = run(Path(folder), body)
+        if 'lines' in answer:
+            answer['lines'] = [plain(line) for line in answer['lines']]
+        return 200, answer
     except identity.KeyMachine as error:
-        return 409, {'error': str(error)}
+        return 409, {'error': plain(str(error))}
     except PeerError as error:
-        return 400, {'error': str(error)}
+        return 400, {'error': plain(str(error))}
     except (OSError, ValueError, sqlite3.Error, store.StoreError):
         return 500, {'error': FAILED}
     finally:
@@ -147,6 +175,31 @@ def _members(folder):
         return []
 
 
+def view(folder):
+    """(HTTP status, JSON answer) for GET /api/settings: an unreadable file is a plain error, never a dropped
+    connection."""
+    try:
+        return 200, state(folder)
+    except (PeerError, OSError, ValueError, sqlite3.Error, store.StoreError):
+        return 500, {'error': READ_FAILED}
+
+
+def _commands(folder, config, joined):
+    """The terminal-only member steps as lines to copy: a new key (init --rotate) and joining with its new
+    certificate. Built from the checked name and fingerprint only."""
+    name, fingerprint = config.get('name') or '', config.get('network_fingerprint') or ''
+    if not member_name(name):
+        return '', ''
+    try:
+        rotate = setup.command(folder, 'init', '--name', name, '--rotate')
+        rejoin = setup.command(folder, 'join', name + '.crt', setup.quoted(folder / identity.NETWORK_CRT),
+                               '--network-fingerprint', fingerprint if re.fullmatch(r'[0-9a-f]{64}', fingerprint)
+                               else 'FINGERPRINT') if joined or (folder / (identity.NODE_KEY + '.next')).exists() else ''
+    except PeerError:
+        return '', ''
+    return rotate, rejoin
+
+
 def state(folder):
     """Everything the Settings view shows; read only (the service state is asked of the service manager)."""
     folder = Path(folder)
@@ -167,6 +220,8 @@ def state(folder):
         'share': share, 'seeds': list(config.get('seeds') or []),
         'service': ('running' if Service(setup.APP).running() else 'not running') if share else '',
         'shell': 'PowerShell' if sys.platform == 'win32' else 'a terminal'}
+    if machine['hasKey']:
+        machine['rotate'], machine['rejoin'] = _commands(folder, config, joined)
     owner = (folder / identity.NETWORK_KEY).is_file()
     create = ''
     if not owner and not share:

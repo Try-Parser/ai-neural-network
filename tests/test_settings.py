@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import peer_fixture as fixture
 from settings_fixture import Page, no_service
-from peernode import assistant, identity, node as nodes, store
+from peernode import assistant, identity, node as nodes, settings_page, store
 from peernode.setup import SCRIPT
 
 PINNED = {'kind': 'claude', 'path': '/opt/claude', 'version': '2.1.281'}
@@ -120,7 +120,7 @@ class SameFunctionTests(unittest.TestCase):
         code, printed = quiet(self.cli, '--folder', kate.folder, 'accept', 'on', '--daily', '7')
         status, answer = page.post('accept', {'state': 'on', 'daily': 7, 'confirm': True})
         self.assertEqual((code, status), (0, 200))
-        self.assertEqual(printed.rstrip('\n').split('\n'), answer['lines'])
+        self.assertEqual([settings_page.plain(line) for line in printed.rstrip('\n').split('\n')], answer['lines'])
         self.assertEqual(fixture.config_of(kate.folder)['accept'], fixture.config_of(liam.folder)['accept'])
         quiet(self.cli, '--folder', kate.folder, 'accept', 'off')
         page.post('accept', {'state': 'off'})

@@ -181,7 +181,7 @@ def register_preview(folder, text, name):
     if not member_name(name):
         raise PeerError('A member name is 1-40 of a-z, 0-9 and "-", and not peer-network.')
     if any(row['name'] == name for row in identity.issued(folder)):
-        raise PeerError('That name was already issued; re-keying (--replace) is a terminal command.')
+        raise PeerError('That name was already issued; giving it a new certificate is done in a terminal.')
     tool = pinned(folder)
     with tool.temp(pem) as path:
         requested, fingerprint = identity.csr_name(tool, path)
@@ -229,7 +229,8 @@ def first_init(folder, name):
     if not member_name(name):
         raise PeerError('A member name is 1-40 of a-z, 0-9 and "-", and not peer-network.')
     if (Path(folder) / identity.NODE_KEY).exists() or nodes.read_config(folder).get('name'):
-        raise PeerError('This machine already has a name and key; a new key (init --rotate) is a terminal command.')
+        raise PeerError('This machine already has a name and key; a new key is made with the command shown under '
+                        'This machine.')
     return member_init(folder, name)
 
 

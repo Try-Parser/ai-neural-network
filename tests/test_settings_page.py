@@ -177,27 +177,29 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(state['requestFingerprint'], identity.csr_name(
             identity.OpenSSL(self.net.openssl, folder), folder / identity.NODE_CSR)[1])
         key = (folder / identity.NODE_KEY).read_bytes()
-        self.assertIn('terminal', page.post('init', {'name': 'frank'})[1]['error'])
-        self.assertIn('terminal', page.post('init', {'name': 'other'})[1]['error'])
+        self.assertIn('command shown under This machine', page.post('init', {'name': 'frank'})[1]['error'])
+        self.assertIn('command shown under This machine', page.post('init', {'name': 'other'})[1]['error'])
         self.assertEqual((folder / identity.NODE_KEY).read_bytes(), key)
         self.assertEqual(page.request('/api/state')[0], 200)
 
     def test_accept_on_shows_the_shared_warnings_and_changes_nothing_until_confirmed(self):
         alice = self.net.member('alice')
         page = Page(self, alice.folder)
-        self.assertIn('assistant claude', page.post('accept', {'state': 'on', 'daily': 5})[1]['error'])
+        self.assertIn('Choose Claude Code', page.post('accept', {'state': 'on', 'daily': 5})[1]['error'])
         alice.config['assistant'] = {'kind': 'claude', 'path': 'claude', 'version': '2.1.281'}
         alice.save_config()
         status, answer = page.post('accept', {'state': 'on', 'daily': 5})
         self.assertEqual(status, 200)
-        self.assertEqual(answer['confirm'], [setup.LISTEN_NOTE, setup.PAID_CREDITS_WARNING, setup.IDENTITY_WARNING])
+        warnings = [settings_page.plain(line) for line in (setup.LISTEN_NOTE, setup.PAID_CREDITS_WARNING,
+                                                             setup.IDENTITY_WARNING)]
+        self.assertEqual(answer['confirm'], warnings)
         self.assertNotIn('accept', fixture.config_of(alice.folder))
         for daily in (0, 501, '5', True):
             self.assertEqual(page.post('accept', {'state': 'on', 'daily': daily, 'confirm': True})[0], 400)
         status, answer = page.post('accept', {'state': 'on', 'daily': 5, 'confirm': True})
         self.assertEqual(status, 200)
         self.assertEqual(fixture.config_of(alice.folder)['accept'], {'on': True, 'daily': 5})
-        self.assertEqual(answer['lines'][:3], [setup.LISTEN_NOTE, setup.PAID_CREDITS_WARNING, setup.IDENTITY_WARNING])
+        self.assertEqual(answer['lines'][:3], warnings)
 
     def test_the_page_asks_for_at_most_four_files_at_once_on_load(self):
         html = (fixture.ROOT / 'peernode' / 'web' / 'chat.html').read_text(encoding='utf-8')

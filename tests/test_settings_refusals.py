@@ -115,6 +115,20 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertEqual((status, json.loads(data)['error']), (400, chat.INIT_FIRST))
         self.assertEqual(json.loads(page.request('/api/sessions')[1])['sessions'], [])
 
+    def test_an_unreadable_file_answers_a_plain_error_on_read(self):
+        bad_config = self.net.base / 'bad-config'
+        bad_config.mkdir()
+        (bad_config / nodes.CONFIG).write_text('{not json', encoding='utf-8')
+        bad_request = self.net.member('carol', join=False)
+        (bad_request / identity.NODE_CSR).write_text(
+            '-----BEGIN CERTIFICATE REQUEST-----\nabc\n-----END CERTIFICATE REQUEST-----\n', encoding='ascii')
+        self.net.member('dave')
+        (self.net.owner / nodes.STORE).write_bytes(b'not a database ' * 64)
+        for folder in (bad_config, bad_request, self.net.owner):
+            with self.subTest(folder=folder.name):
+                status, data = Page(self, folder).request('/api/settings')
+                self.assertEqual((status, json.loads(data)), (500, {'error': settings_page.READ_FAILED}))
+
     def test_one_change_at_a_time(self):
         folder = self.net.member('erin').folder
         page = Page(self, folder)
@@ -128,6 +142,31 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertEqual(fixture.config_of(folder)['seeds'], [])
         self.assertEqual(page.post('seeds', {'action': 'add', 'seed': '203.0.113.7:7700'})[0], 200)
 
+    def test_the_new_key_and_join_again_commands_are_copied_and_run(self):
+        alice = self.net.member('alice')
+        machine = Page(self, alice.folder).state()['machine']
+        quoted = '"%s"' % (alice.folder / identity.NETWORK_CRT).resolve()
+        self.assertEqual(machine['rotate'], setup.command(alice.folder, 'init', '--name', 'alice', '--rotate'))
+        self.assertEqual(machine['rejoin'], setup.command(alice.folder, 'join', 'alice.crt', quoted,
+                                                          '--network-fingerprint', self.net.fingerprint))
+        old = identity.issued(self.net.owner)[0]['fingerprint']
+        self.assertEqual(run_copied(self, self.cli, machine['rotate'])[0], 0)
+        self.assertTrue((alice.folder / (identity.NODE_KEY + '.next')).is_file())
+        output, _ = identity.register(self.net.owner, self.net.owner_tool, alice.folder / identity.NODE_CSR, 'alice',
+                                      fixture.PASSPHRASE, replace=old)
+        work = self.net.base / 'downloads'
+        work.mkdir()
+        (work / 'alice.crt').write_bytes(output.read_bytes())
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(work)
+        state = Page(self, alice.folder).state()['machine']
+        self.assertTrue(state['rejoinPending'])
+        code, printed = run_copied(self, self.cli, state['rejoin'])
+        self.assertEqual(code, 0, printed)
+        self.assertEqual((alice.folder / identity.NODE_CRT).read_bytes(), output.read_bytes())
+        self.assertEqual((alice.folder / identity.NETWORK_CRT).read_text(encoding='ascii'), self.net.network_pem)
+        fresh = Page(self, self.net.base / 'nokey').state()['machine']
+        self.assertNotIn('rotate', fresh)
 
 
 if __name__ == '__main__':
