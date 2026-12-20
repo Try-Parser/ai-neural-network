@@ -8,15 +8,18 @@ const renderMarkdown = (() => {
   const LINK_TEXT_REACH = 1000;
   const URL_REACH = 2048;
   const MAX_DEPTH = 4;   // Blockquotes inside blockquotes, and emphasis inside emphasis.
+  const SCAN_BUDGET = 200000;   // indexOf steps for closing emphasis marks per render; then marks stay plain text.
+  const MAX_TABLE_COLUMNS = 64;   // A wider header row is drawn as a paragraph.
+  const MAX_TABLE_CELLS = 10000;   // Rows stop once rows x columns would pass this; later lines are paragraphs.
   const WEB_ADDRESS = /^https?:\/\/[^\s<>"'`]+$/i;
   const BARE_URL = /https?:\/\/[^\s<>"'`]+/gi;
   const FENCE = /^( {0,3})(`{3,})(.*)$/;
-  const HEADING = /^ {0,3}(#{1,3})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+  const HEADING = /^ {0,3}(#{1,3})[ \t]+(.*)$/;
   const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
   const QUOTE = /^ {0,3}> ?(.*)$/;
   const ITEM = /^( *)([-*]|\d{1,9}[.)])[ \t]+(.*)$/;
-  const TABLE_RULE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
   const ESCAPABLE = '\\`*_{}[]()#+-.!|>~<';
+  let scanLeft = 0;   // What is left of SCAN_BUDGET in the current render call.
 
   const make = (name, text) => {   // name is always a literal from this file.
     const node = document.createElement(name);
@@ -29,6 +32,7 @@ const renderMarkdown = (() => {
     let parsed;
     try { parsed = new URL(address); } catch (error) { return null; }
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.username || parsed.password || address.includes('\\')) return null;   // A user name hides the real host.
     const link = make('a');
     link.setAttribute('href', address);
     link.setAttribute('rel', 'noopener noreferrer');
@@ -39,15 +43,20 @@ const renderMarkdown = (() => {
   function trimUrl(address) {   // Sentence punctuation after a bare address is not part of it.
     let end = address.length;
     while (end > 0 && '.,;:!?'.includes(address[end - 1])) end -= 1;
-    let cut = address.slice(0, end);
-    while (cut.endsWith(')') && (cut.match(/\(/g) || []).length < (cut.match(/\)/g) || []).length) cut = cut.slice(0, -1);
-    return cut;
+    let open = 0;
+    let close = 0;
+    for (let at = 0; at < end; at += 1) {   // One count, then drop unmatched closing brackets from the end.
+      if (address[at] === '(') open += 1; else if (address[at] === ')') close += 1;
+    }
+    while (end > 0 && address[end - 1] === ')' && open < close) { end -= 1; close -= 1; }
+    return address.slice(0, end);
   }
 
   function appendText(parent, text) {   // Bare web addresses become links; the rest is text.
     let last = 0;
     BARE_URL.lastIndex = 0;
     for (let match; (match = BARE_URL.exec(text));) {
+      if (match[0].length > URL_REACH) continue;   // Too long to be a link: stays text.
       const address = trimUrl(match[0]);
       const link = safeLink(address);
       if (!link) continue;
@@ -65,9 +74,11 @@ const renderMarkdown = (() => {
 
   // The closing delimiter of an emphasis run: not after a space, and for _ not inside a word.
   function closer(text, marker, from, missing) {
-    if (missing.has(marker)) return -1;
+    if (missing.has(marker) || scanLeft < 0) return -1;
     const limit = Math.min(text.length, from + EMPHASIS_REACH);
     for (let at = text.indexOf(marker, from); at >= 0 && at < limit; at = text.indexOf(marker, at + 1)) {
+      scanLeft -= 1;
+      if (scanLeft < 0) return -1;   // The render's scan budget is spent: this mark stays text.
       if (at === from || isSpace(text[at - 1])) continue;
       if (marker[0] === '_' && isWord(text[at + marker.length])) continue;
       if (marker.length === 1 && text[at + 1] === marker) { at += 1; continue; }   // Part of a ** run.
@@ -171,6 +182,13 @@ const renderMarkdown = (() => {
     return out.map((cell) => cell.trim());
   }
 
+  const isTableRule = (line) => line.includes('-') && cells(line).every((cell) => /^:?-+:?$/.test(cell));
+
+  function tableStart(lines, at) {   // A header row with a | and at most MAX_TABLE_COLUMNS cells, then a --- rule.
+    return lines[at].includes('|') && at + 1 < lines.length && isTableRule(lines[at + 1]) &&
+      cells(lines[at]).length <= MAX_TABLE_COLUMNS;
+  }
+
   function table(lines, start) {   // A header row, its --- rule, then every following line that holds a |.
     const head = cells(lines[start]);
     const wrap = make('div');   // The only div drawn: it lets a wide table scroll sideways (chat.css .md div).
@@ -181,7 +199,8 @@ const renderMarkdown = (() => {
     top.append(headRow);
     const body = make('tbody');
     let at = start + 2;
-    for (; at < lines.length && lines[at].includes('|') && lines[at].trim(); at += 1) {
+    for (let rows = 1; at < lines.length && lines[at].includes('|') && lines[at].trim() &&
+         rows * head.length <= MAX_TABLE_CELLS; at += 1, rows += 1) {
       const row = make('tr');
       const values = cells(lines[at]);
       for (let index = 0; index < head.length; index += 1) {
@@ -196,9 +215,17 @@ const renderMarkdown = (() => {
     return [wrap, at];
   }
 
-  function heading(level, text) {
+  const isBlank = (character) => character === ' ' || character === '\t';
+
+  function heading(level, raw) {   // Closing #s and trailing blanks dropped by index (no backtracking regex).
+    let end = raw.length;
+    while (end > 0 && isBlank(raw[end - 1])) end -= 1;
+    let hashes = end;
+    while (hashes > 0 && raw[hashes - 1] === '#') hashes -= 1;
+    if (hashes < end && (hashes === 0 || isBlank(raw[hashes - 1]))) end = hashes;
+    while (end > 0 && isBlank(raw[end - 1])) end -= 1;
     const node = make(level === 1 ? 'h4' : level === 2 ? 'h5' : 'h6');   // Below the page's h3 "Answer".
-    inline(node, text);
+    inline(node, raw.slice(0, end));
     return node;
   }
 
@@ -258,7 +285,7 @@ const renderMarkdown = (() => {
   function blockStart(lines, at) {   // Does lines[at] start a block other than a paragraph?
     const line = lines[at];
     return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line) || ITEM.test(line) ||
-      (line.includes('|') && at + 1 < lines.length && TABLE_RULE.test(lines[at + 1]) && lines[at + 1].includes('-'));
+      tableStart(lines, at);
   }
 
   function fenced(lines, start) {   // To the closing fence, or to the end while the answer is still streaming.
@@ -302,8 +329,7 @@ const renderMarkdown = (() => {
         const [node, next] = list(lines, at);
         parent.append(node);
         at = next;
-      } else if (line.includes('|') && at + 1 < lines.length && TABLE_RULE.test(lines[at + 1]) &&
-                 lines[at + 1].includes('-')) {
+      } else if (tableStart(lines, at)) {
         const [node, next] = table(lines, at);
         parent.append(node);
         at = next;
@@ -320,7 +346,8 @@ const renderMarkdown = (() => {
   // Replaces box's children with source drawn as Markdown.
   return function render(box, source) {
     const fragment = document.createDocumentFragment();
-    blocks(fragment, String(source || '').replace(/\r\n?/g, '\n').split('\n'), 0);
+    scanLeft = SCAN_BUDGET;
+    blocks(fragment, String(source || '').replace(/\r\n?|[\u2028\u2029]/g, '\n').split('\n'), 0);
     box.replaceChildren(fragment);
   };
 })();
