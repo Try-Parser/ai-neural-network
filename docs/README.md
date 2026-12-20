@@ -36,7 +36,8 @@ Older systems (Debian 11, Ubuntu 20.04, Apple's built-in Python) lack the floor;
    `~/Library/Application Support/peer-node/app`) and prints the next commands. No `PATH`, profile, registry or
    client setting is changed, and nothing is downloaded.
 3. Update: run the same command from a newer tree. A running listener service is stopped and restarted; the data
-   folder `~/.peer-node` is never touched. Restart open MCP sessions afterwards.
+   folder `~/.peer-node` is never touched. Restart open MCP sessions afterwards. Update every member together: a
+   machine on an older version shows as offline to updated machines.
 4. Remove: `peernode.py remove` (it runs `share off` first while sharing, removes the service and the app folder);
    `--purge-data` also deletes the data folder after you type `yes`, and is refused while `network.key.PRIVATE` or
    `issued.json` is there (move them to your offline backup first). Remove the MCP client entries by hand.
@@ -158,10 +159,12 @@ Setup is terminal-only:
   says otherwise); `accept off` stops it. Only a listening (`share`) machine can receive prompts. `serve` reads the
   switch at each prompt, so no restart is needed.
 - A run uses `--restricted`, no built-in tool, no user or project settings, hooks, CLAUDE.md or memory, and no other
-  MCP server; the run is stopped if Claude Code reports any other tool, a plugin that is not built in or another MCP
-  server. A login that comes from an `apiKeyHelper` in your user settings cannot run (user settings are not loaded).
+  MCP server, no git instructions or git status (git looks for no repository at or above the data folder); the run is
+  stopped if Claude Code reports any other tool, a skill, a slash command, a plugin that is not built in or another
+  MCP server. On Windows only the native `claude.exe` is accepted (not an npm `claude.cmd` wrapper). A login that comes from an `apiKeyHelper` in your user settings cannot run (user settings are not loaded).
 - A machine is limited after Claude Code reports a usage or spend limit (until the reset it names, else 60 minutes) or
-  after it answered its daily cap (until UTC midnight). A limited or `off` machine refuses prompts at once and keeps
+  after it answered its daily cap (until UTC midnight). `accept on` clears a stored limit (your way out if a limit
+  was read wrongly). A limited or `off` machine refuses prompts at once and keeps
   exchanging and serving knowledge. Each machine tells its direct peers its own state in every exchange (open,
   limited, off; older than 15 minutes reads unknown); Refresh on the page runs one exchange.
 - One assistant run at a time per machine, shared by your page and delegated prompts; 180 s per answer. The host keeps
@@ -213,7 +216,11 @@ and home folder path from answers (`accept on` says so every time). A plan with 
 limit while credits last, so delegated prompts can spend your money up to your spend limit. The host's owner, its
 programs and its assistant provider can read a prompt sent to it. A limit is read only from the documented texts:
 another wording counts as a failed run, an unreadable reset time as 60 minutes; whether a real limit arrives in exactly
-that form is not proven yet. An answer text that itself starts a line with a documented limit text marks the host
-limited. Any program of your user can read `chat.sqlite3`, and the page key while `chat` runs; after `chat` stops,
+that form is not proven yet. Only an error result's own text counts (never a turn-limit error, never a line the model
+streamed), so an answer cannot mark the host limited; a real limit that arrives as a model-written line counts as
+failed. A service stop that ends the node without running its stop code (a Windows task stop) can leave a running
+answer's Claude Code going until it finishes by itself (at most 6 turns); Ctrl+C and a Linux service stop end it.
+When the data folder sits inside a git repository, a run is still told that it runs in one (no branch, status or commit
+text reaches it; probed at 2.1.281). Any program of your user can read `chat.sqlite3`, and the page key while `chat` runs; after `chat` stops,
 another local program can take its port, so close the tab. The restriction rests on Claude Code's flags at 2.1.281;
 the run is stopped when its reported tools, plugins or MCP servers differ.

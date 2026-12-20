@@ -322,6 +322,12 @@ def mark_limited(db, until):
         db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('limited_until', ?)", (str(int(until)),))
 
 
+def clear_limited(db):
+    """The owner's way out of a stored limit (`accept on`); True when one was stored."""
+    with transaction(db):
+        return db.execute("DELETE FROM meta WHERE key='limited_until'").rowcount > 0
+
+
 def own_offer(db, config, now=None):
     """off (accept off or no Claude), limited with until (a limit text, or the daily cap until UTC midnight), else
     open."""

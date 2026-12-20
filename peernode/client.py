@@ -171,7 +171,8 @@ def absorb(node, db, outcome, screen):
     stored = app.apply_members(groups, message['certs'])
     with store.transaction(db):
         store.record_peer(db, name, message['have'])
-    store.record_offer(db, name, message['offer'])
+    if 'offer' in message:   # An older member sends none: nothing is recorded for it.
+        store.record_offer(db, name, message['offer'])
     return stored
 
 

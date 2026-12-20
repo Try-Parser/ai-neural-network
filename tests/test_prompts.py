@@ -159,7 +159,8 @@ class PromptTests(unittest.TestCase):
             self.assertEqual(store.offers(db)['alice']['state'], 'off')   # The caller's own offer, from its request.
         line = {'have': {}, 'entries': [], 'certs': {}, 'offer': {'state': 'open', 'until': 0, 'member': 'bob'}}
         self.assertIsNone(exchange.parse_message(json.dumps(line).encode(), request=False))
-        del line['offer']
+        del line['offer']['member']
+        line['offer']['until'] = True   # A JSON true is not a number of seconds.
         self.assertIsNone(exchange.parse_message(json.dumps(line).encode(), request=False))
         too_long = {'v': 1, 'to': 'hub', 'kind': 'prompt', 'text': 'x' * (64 * 1024)}
         self.assertIsNone(exchange.parse_message(json.dumps(too_long).encode(), request=True))

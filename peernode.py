@@ -242,6 +242,10 @@ def cmd_accept(args):
     print(IDENTITY_WARNING)
     config['accept'] = {'on': True, 'daily': args.daily}
     nodes.write_config(args.folder, config)
+    if (Path(args.folder) / nodes.STORE).is_file():
+        with closing(store.open_store(Path(args.folder) / nodes.STORE)) as db:
+            if store.clear_limited(db):
+                print('The stored usage limit is cleared; a new limit text marks it again.')
     print('Delegated prompts: on, at most %d a day; serve reads the switch at each prompt.' % args.daily)
 
 

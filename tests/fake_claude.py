@@ -20,7 +20,7 @@ prompt = sys.stdin.buffer.read().decode('utf-8')
 if plan.get('record'):
     Path(plan['record']).write_text(json.dumps({'argv': sys.argv[1:], 'stdin': prompt, 'cwd': os.getcwd(),
                                                 'env': {k: v for k, v in os.environ.items() if k.startswith(
-                                                    ('CLAUDE', 'ENABLE_CLAUDEAI'))}}), encoding='utf-8')
+                                                    ('CLAUDE', 'ENABLE_CLAUDEAI', 'GIT_'))}}), encoding='utf-8')
 if plan.get('grandchild'):
     subprocess.Popen([sys.executable, '-c', 'import os,sys,time;open(sys.argv[1],"w").write(str(os.getpid()));'
                       'time.sleep(120)', plan['grandchild']])
