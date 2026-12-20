@@ -142,6 +142,28 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertEqual(fixture.config_of(folder)['seeds'], [])
         self.assertEqual(page.post('seeds', {'action': 'add', 'seed': '203.0.113.7:7700'})[0], 200)
 
+    def test_the_page_says_it_plainly_and_the_terminal_keeps_its_words(self):
+        code = re.sub(r'//[^\n]*', '', (fixture.ROOT / 'peernode' / 'web' / 'settings.js').read_text(encoding='utf-8'))
+        script = '\n'.join(re.findall(r"'(?:\\.|[^'\\\n])*'", code))   # The page's words: its string literals.
+        for phrase in (r'\(R\d', r'\(share\)', 'init --rotate', 're-join', 'after-seq', r' head\b', r'\bhead ',
+                       'Seeds', 'Listener service'):
+            with self.subTest(phrase=phrase):
+                self.assertIsNone(re.search(phrase, script))
+        for state in ('ok', 'offline', 'active', 'revoked'):
+            self.assertRegex(code, r'\b%s: \'' % state)   # Each raw state has a plain label.
+        self.assertIn('text: STATES[row.state] || row.state', code)
+        for line in (setup.PAID_CREDITS_WARNING, setup.IDENTITY_WARNING, setup.LISTEN_NOTE):
+            self.assertIsNone(re.search(r'\(R\d|\(share\)', settings_page.plain(line)))
+        self.assertIn('(R68)', setup.PAID_CREDITS_WARNING)   # The terminal text is unchanged.
+        alice = self.net.member('alice')
+        status, answer = Page(self, alice.folder).post('accept', {'state': 'on', 'daily': 5})
+        self.assertEqual((status, answer['error']), (400, 'Choose Claude Code above and press Save assistant.'))
+        with self.assertRaises(PeerError) as caught:
+            setup.accept(alice.folder, True, 5)
+        self.assertIn('Run assistant claude first', str(caught.exception))
+        status, answer = Page(self, alice.folder).post('accept', {'state': 'off'})
+        self.assertEqual(status, 200)
+
     def test_the_new_key_and_join_again_commands_are_copied_and_run(self):
         alice = self.net.member('alice')
         machine = Page(self, alice.folder).state()['machine']

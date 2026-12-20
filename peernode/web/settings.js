@@ -3,7 +3,22 @@
 // openSide/closeSide from chat.js, which loads this file at the first Settings click and then calls showSettings.
 'use strict';
 
-const set = {state: null, out: {}, busy: false};
+const set = {state: null, out: {}, busy: false, after: null};
+const STALE = 'This page belongs to an earlier chat start. Start chat again in the terminal and open the address it prints.';
+// A refusal that names one field marks it (aria-invalid, the message tied with aria-describedby) and focuses it.
+const FIELDS = {
+  init: [[/member name/i, 'set-name']],
+  accept: [[/prompts a day/i, 'set-daily']],
+  join: [[/member certificate|belong to this machine|certificate names|not issued by/i, 'set-cert'],
+    [/network certificate|holds a network key/i, 'set-netcert'], [/fingerprint/i, 'set-fp']],
+  seeds: [[/^A seed is|^At most 20/, 'set-seed']],
+  share: [[/listen host/i, 'set-host'], [/port is/i, 'set-port'], [/allowed range/i, 'set-allow']],
+  register: [[/names a different member|member name|already issued/i, 'set-reg-name'],
+    [/request|private key/i, 'set-reg-req']],
+  revoke: [[/keep its entries/i, 'set-rev-seq'], [/no active certificate/i, 'set-rev-name']],
+};
+const STATES = {ok: 'Working', offline: 'Not reachable', revoked: 'Revoked', forked: 'Conflicting history',
+  flooding: 'Sending too much', active: 'Active'};
 
 function el(name, props, ...kids) {
   const node = document.createElement(name);
@@ -23,9 +38,11 @@ function speak(text) {
 }
 
 function card(id, title, description, ...kids) {
+  const after = set.after && set.after.card === id   // The last step's result stays beside the next step's heading.
+    ? copyBlock('Connect an MCP assistant to this machine (optional)', set.after.lines.join('\n'), id + '-after') : null;
   return el('section', {id, className: 'set-card', 'aria-labelledby': id + '-title'},
     el('h2', {id: id + '-title', tabindex: '-1', text: title}), description ? el('p', {className: 'set-desc', text: description}) : null,
-    ...kids);
+    after, ...kids);
 }
 
 function field(id, label, input, help) {
@@ -67,35 +84,83 @@ function action(key, label, run, solid) {
   return el('div', {className: 'set-action'}, el('div', {className: 'set-row'}, button, message), lines);
 }
 
+function clearInvalid() {
+  for (const node of document.querySelectorAll('#set-body [aria-invalid]')) {
+    node.removeAttribute('aria-invalid');
+    if (node.dataset.describedby) node.setAttribute('aria-describedby', node.dataset.describedby);
+    else node.removeAttribute('aria-describedby');
+  }
+}
+
+function markInvalid(key, text) {   // The field the refusal names, marked and tied to the message; else null.
+  const found = (FIELDS[key] || []).find(([pattern, id]) => pattern.test(text) && $(id));
+  if (!found) return null;
+  const node = $(found[1]);
+  node.dataset.describedby = node.getAttribute('aria-describedby') || '';
+  node.setAttribute('aria-invalid', 'true');
+  node.setAttribute('aria-describedby', (key + '-msg ' + node.dataset.describedby).trim());
+  return node;
+}
+
 async function perform(key, run) {
   if (set.busy) return;
   set.busy = true;
-  const button = $(key + '-go');
-  button.disabled = true;
-  button.setAttribute('aria-busy', 'true');
-  $(key + '-msg').className = 'set-msg';
-  $(key + '-msg').textContent = 'Working…';
+  const pressed = document.activeElement && document.activeElement.tagName === 'BUTTON' ? document.activeElement : null;
+  const buttons = [...new Set([$(key + '-go'), pressed].filter(Boolean))];
+  const message = $(key + '-msg');
+  let moved = false;
+  let invalid = null;
+  for (const button of buttons) {
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+  }
+  clearInvalid();
+  message.className = 'set-msg';
+  message.textContent = 'Working…';
   try {
     const result = await run();
     if (result === null) {   // Cancelled in the confirm dialog: nothing was sent.
-      $(key + '-msg').textContent = 'Nothing was changed.';
+      message.textContent = 'Nothing was changed.';
+      speak(message.textContent);
       return;
     }
     set.out[key] = {...set.out[key], text: result.text || 'Done.', lines: result.lines || []};
-    await load();
+    if (result.connector) set.after = {card: result.next.replace(/-title$/, ''), lines: result.connector};
+    try {
+      await load();
+    } catch (error) {
+      if (error.message === 'key') throw error;
+      message.textContent = 'Saved. The view could not be read again: press Refresh.';
+      speak(message.textContent);
+      return;
+    }
     speak(set.out[key].text);
     // The same button again, else the next step's heading (a step's form goes once it is done).
     ($(key + '-go') || (result.next && $(result.next)) || $('settings-title')).focus();
+    moved = true;
   } catch (error) {
-    if (error.message === 'key') return;
-    $(key + '-msg').className = 'set-msg set-error';
-    $(key + '-msg').textContent = error.message;
-    speak(error.message);
+    const text = error.message === 'key' ? STALE : error.message;
+    if (error.message === 'key') {
+      $('set-notice').textContent = STALE;
+      $('set-notice').hidden = false;
+    } else {
+      invalid = markInvalid(key, text);
+    }
+    if (message.isConnected) {
+      message.className = 'set-msg set-error';
+      message.textContent = text;
+    }
+    speak(text);
   } finally {
     set.busy = false;
-    if (button.isConnected) {
+    for (const button of buttons.filter((node) => node.isConnected)) {
       button.disabled = false;
       button.removeAttribute('aria-busy');
+    }
+    const back = buttons.find((node) => node.isConnected);   // The pressed button first, else the action's.
+    if (invalid) invalid.focus();
+    else if (!moved && back && !($('confirm').open && $('confirm').contains(document.activeElement))) {
+      back.focus({preventScroll: true});
     }
   }
 }
@@ -142,12 +207,14 @@ const picked = (name) => (document.querySelector('input[name="' + name + '"]:che
 
 function machineCard(m) {
   const name = m.hasKey
-    ? el('p', {className: 'set-fact'}, 'Name: ', el('strong', {text: m.name || '(no name)'}), m.hasKey && m.name
-      ? '. A new key (init --rotate) is a terminal command.' : '')
+    ? el('div', {}, el('p', {className: 'set-fact'}, 'Name: ', el('strong', {text: m.name || '(no name)'}), '.'),
+      m.rotate ? el('p', {className: 'set-help', text: 'To make a new key for this machine (for example if the old one '
+        + 'may have leaked), run this in ' + m.shell + '. The new key waits until you join again with its certificate.'}) : null,
+      m.rotate ? copyBlock('Command to run in ' + m.shell, m.rotate, 'set-rotate') : null)
     : el('div', {}, field('set-name', 'Name of this machine', input({maxlength: '40', autocapitalize: 'none'}),
       '1 to 40 of a–z, 0–9 and "-". The key is made on this machine and never leaves it.'),
-    action('init', 'Make this machine\'s key', async () => ({text: 'Key made.', next: 'set-join-title',
-      lines: (await post('init', {name: value('set-name').trim()})).lines}), true));
+    action('init', 'Make this machine\'s key', async () => ({text: 'Key made.', next: 'set-join-title', lines: [],
+      connector: (await post('init', {name: value('set-name').trim()})).connector}), true));
   const daily = input({type: 'number', min: '1', max: '500', value: String(m.accept.daily), inputmode: 'numeric'});
   return card('set-machine', 'This machine', 'Its name, the assistant that answers here, and prompts from members.',
     name,
@@ -173,11 +240,13 @@ function machineCard(m) {
 function joinCard(m) {
   const kids = [];
   if (!m.hasKey) kids.push(el('p', {className: 'set-fact', text: 'Make this machine\'s key first (This machine, above).'}));
-  else if (m.joined) {
-    kids.push(el('p', {className: 'set-fact', text: 'Joined as ' + m.name + '. Joining again (re-join) is a terminal command.'}),
-      copyBlock('Network fingerprint', m.networkFingerprint || 'unknown', 'set-netfp'));
-  } else if (m.rejoinPending) {
-    kids.push(el('p', {className: 'set-fact', text: 'A new key waits for its certificate: finish with join in a terminal.'}));
+  else if (m.joined || m.rejoinPending) {
+    kids.push(el('p', {className: 'set-fact', text: m.joined ? 'Joined as ' + m.name + '.'
+      : 'A new key waits for its certificate from the network owner.'}),
+    m.joined ? copyBlock('Network fingerprint', m.networkFingerprint || 'unknown', 'set-netfp') : null,
+    m.rejoin ? el('p', {className: 'set-help', text: 'To join again with a new certificate, save the one the network '
+      + 'owner sends as ' + m.name + '.crt in the folder you run this from, then run this in ' + m.shell + '.'}) : null,
+    m.rejoin ? copyBlock('Command to run in ' + m.shell, m.rejoin, 'set-rejoin') : null);
   } else {
     kids.push(el('h3', {text: '1. Send this to the network owner'}),
       copyBlock('Request', m.request, 'set-request'), copyBlock('Request fingerprint', m.requestFingerprint, 'set-reqfp'),
@@ -186,8 +255,8 @@ function joinCard(m) {
       field('set-cert', 'This machine\'s certificate', box({}), 'One BEGIN CERTIFICATE block. Never paste a key here.'),
       field('set-netcert', 'Network certificate', box({}), 'One BEGIN CERTIFICATE block (network.crt).'),
       field('set-fp', 'Network fingerprint the owner told you', input({}), '64 hexadecimal characters; spaces and colons are fine.'),
-      action('join', 'Join the network', async () => ({text: 'Joined.', next: 'set-conn-title', lines: (await post('join', {certificate:
-        value('set-cert'), networkCertificate: value('set-netcert'), fingerprint: value('set-fp')})).lines}), true));
+      action('join', 'Join the network', async () => ({text: 'Joined.', next: 'set-conn-title', lines: [], connector: (await post('join',
+        {certificate: value('set-cert'), networkCertificate: value('set-netcert'), fingerprint: value('set-fp')})).connector}), true));
   }
   return card('set-join', 'Join a network', 'Joining pins the network certificate as the only one this machine trusts.',
     ...kids);
@@ -199,20 +268,21 @@ function connectionsCard(m) {
   }
   const list = el('ul', {className: 'set-list'}, ...m.seeds.map((seed) => el('li', {className: 'set-item'},
     el('span', {className: 'set-mono set-grow', text: seed}),
-    el('button', {type: 'button', className: 'btn btn-small', text: 'Remove', 'aria-label': 'Remove seed ' + seed,
+    el('button', {type: 'button', className: 'btn btn-small', text: 'Remove', 'aria-label': 'Remove ' + seed,
       on: () => perform('seeds', async () => ({text: 'Removed ' + seed + '.', lines: (await post('seeds',
         {action: 'remove', seed})).lines}))}))));
   const share = m.share;
   const mode = share ? share.mode : 'off';
   return card('set-conn', 'Connections', 'Where this machine starts its exchanges, and whether it listens.',
-    el('h3', {text: 'Seeds (listening members to contact first)'}),
-    m.seeds.length ? list : el('p', {className: 'set-fact', text: 'No seeds yet.'}),
-    field('set-seed', 'Add a seed', input({placeholder: '203.0.113.7:7700'}), 'host:port of a listening member.'),
-    action('seeds', 'Add seed', async () => ({text: 'Added.', lines: (await post('seeds', {action: 'add',
+    el('h3', {text: 'Machines to contact first'}),
+    m.seeds.length ? list : el('p', {className: 'set-fact', text: 'None yet.'}),
+    field('set-seed', 'Add a machine to contact first', input({placeholder: '203.0.113.7:7700'}),
+      'The address and port of a member that listens, for example 203.0.113.7:7700.'),
+    action('seeds', 'Add machine', async () => ({text: 'Added.', lines: (await post('seeds', {action: 'add',
       seed: value('set-seed').trim()})).lines})),
     el('h3', {text: 'Sharing (listening for other members)'}),
     el('p', {className: 'set-fact', text: share ? 'Sharing ' + share.mode + ' at ' + share.host + ':' + share.port
-      + '. Listener service: ' + m.service + '.' : 'Not sharing: this machine connects outward only.'}),
+      + '. Background listener: ' + m.service + '.' : 'Not sharing: this machine connects outward only.'}),
     choice('set-mode', 'Listen', [['off', 'Off'], ['local', 'Local network (private address)'],
       ['public', 'Public (a router-forwarded port or a cloud machine)']], mode),
     field('set-host', 'Listen address', input({value: share ? share.host : ''}), 'A specific address, never 0.0.0.0.'),
@@ -233,6 +303,8 @@ function ownerCard(s) {
   const shell = s.machine.shell;
   if (!s.owner) {
     return card('set-owner', 'Network owner', 'Start a new network with this machine holding its key.',
+      el('p', {className: 'set-fact', text: 'Only on the one machine that will own the network; do this before joining. '
+        + 'Skip this if you are joining someone else\'s network.'}),
       copyBlock('Command to run in ' + shell, s.create, 'set-create'),
       el('p', {className: 'set-help', text: 'It asks for a new passphrase twice in the terminal. Keep this machine off the '
         + 'internet if you can. Then press Refresh.'}));
@@ -242,7 +314,7 @@ function ownerCard(s) {
   const register = set.out.register && set.out.register.preview;
   const revoke = set.out.revoke && set.out.revoke.preview;
   const select = el('select', {}, ...active.map((row) => el('option', {value: row.name, text: row.name})));
-  select.addEventListener('change', () => {   // The chosen machine's last known head as the starting value.
+  select.addEventListener('change', () => {   // The chosen machine's newest known entry number to start from.
     $('set-rev-seq').value = String((active.find((row) => row.name === select.value) || {head: 0}).head);
   });
   return card('set-owner', 'Network owner', 'This machine holds the network key. Signing and revoking run in a terminal.',
@@ -265,19 +337,20 @@ function ownerCard(s) {
     el('h3', {text: 'Issued certificates'}),
     issued.length ? el('ul', {className: 'set-list'}, ...issued.map((row) => el('li', {className: 'set-item set-issued'},
       el('div', {className: 'set-grow'}, el('strong', {text: row.name}), ' ', el('span', {className: 'chip chip-' + row.state,
-        text: row.state}), el('p', {className: 'set-help set-mono', text: row.fingerprint}),
-      el('p', {className: 'set-help', text: 'Issued ' + row.date + (row.state === 'active' ? ', last known head '
-        + row.head : '')})), row.certificate ? copyButton(row.name + '\'s certificate', row.certificate) : null)))
+        text: STATES[row.state] || row.state}), el('p', {className: 'set-help set-mono', text: row.fingerprint}),
+      el('p', {className: 'set-help', text: 'Issued ' + row.date + (row.state === 'active' ? ', newest entry number '
+        + 'known: ' + row.head : '')})), row.certificate ? copyButton(row.name + '\'s certificate', row.certificate) : null)))
       : el('p', {className: 'set-fact', text: 'None yet.'}),
     active.length ? el('div', {}, el('h3', {text: 'Revoke a machine'}), field('set-rev-name', 'Machine', select),
-      field('set-rev-seq', 'Keep its entries up to (after-seq)', input({type: 'number', min: '0', inputmode: 'numeric',
-        value: String(active[0].head)}), 'Its last known head is shown above; entries above this number are dropped.'),
+      field('set-rev-seq', 'Keep its entries up to number', input({type: 'number', min: '0', inputmode: 'numeric',
+        value: String(active[0].head)}), 'Its newest entry number known here is shown above; its entries after this '
+        + 'number are dropped.'),
       action('revoke', 'Show revoke command', async () => {
         forget('revoke');
         const preview = await post('revoke', {name: value('set-rev-name'), afterSeq: Number(value('set-rev-seq'))});
         set.out.revoke = {preview};
         return {text: 'Run the command below.', lines: []};
-      }), revoke ? el('div', {id: 'revoke-result', className: 'set-result'}, el('p', {className: 'set-fact', text: 'Last known head of '
+      }), revoke ? el('div', {id: 'revoke-result', className: 'set-result'}, el('p', {className: 'set-fact', text: 'Newest entry number known for '
         + revoke.name + ': ' + revoke.head}), copyBlock('Command to run in ' + shell, revoke.command, 'set-rev-cmd'))
         : null) : null);
 }
@@ -310,8 +383,8 @@ function membersCard(members) {
   return card('set-members', 'Members', members.length + ' other member' + (members.length === 1 ? '' : 's')
     + ' known to this machine. Read again with Refresh.', members.length ? el('ul', {className: 'set-list'},
     ...members.map((m) => el('li', {className: 'set-item set-member'}, el('div', {className: 'set-grow'},
-      el('strong', {text: m.name}), ' ', el('span', {className: 'chip chip-' + m.state, text: m.state}),
-      el('p', {className: 'set-help', text: (m.address ? m.mode + ' at ' + m.address : 'Connects outward') + ' · head '
+      el('strong', {text: m.name}), ' ', el('span', {className: 'chip chip-' + m.state, text: STATES[m.state] || m.state}),
+      el('p', {className: 'set-help', text: (m.address ? m.mode + ' at ' + m.address : 'Connects outward') + ' · newest entry '
         + m.head + ' · last exchange ' + when(m.lastExchange)}),
       el('p', {className: 'set-help', text: liveText(m.live)}),
       el('p', {className: 'set-help set-mono', text: m.fingerprint})))))
@@ -328,7 +401,7 @@ function render() {
 
 async function load() {
   const response = await api('/api/settings');
-  if (!response.ok) throw new Error('Settings could not be read.');
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Settings could not be read.');
   set.state = await response.json();
   if (page.state) page.state.machine = set.state.machine.name;
   $('machine').textContent = set.state.machine.name || 'this machine';
@@ -349,8 +422,7 @@ async function refresh() {
     await load();
     $('set-notice').hidden = true;
   } catch (error) {
-    $('set-notice').textContent = error.message === 'key' ? 'This page belongs to an earlier chat start. Start chat '
-      + 'again in the terminal and open the address it prints.' : error.message;
+    $('set-notice').textContent = error.message === 'key' ? STALE : error.message;
     $('set-notice').hidden = false;
   }
 }

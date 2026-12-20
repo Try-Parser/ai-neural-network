@@ -1,7 +1,7 @@
 /* Peer chat page: a quiet, neutral chat in the manner of common AI chat tools. Standalone, system fonts, offline,
    inline SVG icons, no motion but short fades. Colours are tokens; dark follows the system setting. */
 :root {
-  --page:#ffffff; --side:#f9f9f9; --hover:#ececec; --current:#e3e3e3; --line:#e5e5e5; --field:#c4c4c4;
+  --page:#ffffff; --side:#f9f9f9; --hover:#ececec; --current:#e3e3e3; --line:#e5e5e5; --field:#c4c4c4; --field-edge:#8a8a8a;
   --ink:#0d0d0d; --muted:#5d5d5d; --bubble:#f1f1f1; --box:#ffffff; --solid:#0d0d0d; --on-solid:#ffffff;
   --off:#d9d9d9; --on-off:#ffffff; --focus:#0d0d0d;
   --warn:#7a4500; --warn-bg:#fff6e5; --warn-line:#d99a1e; --bad:#b42318; --bad-bg:#fef3f2; --bad-line:#e5483a;
@@ -14,7 +14,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page:#212121; --side:#171717; --hover:#2a2a2a; --current:#333333; --line:#333333; --field:#5a5a5a;
+    --page:#212121; --side:#171717; --hover:#2a2a2a; --current:#333333; --line:#333333; --field:#5a5a5a; --field-edge:#7a7a7a;
     --ink:#ececec; --muted:#b4b4b4; --bubble:#303030; --box:#2a2a2a; --solid:#ececec; --on-solid:#0d0d0d;
     --off:#4a4a4a; --on-off:#8f8f8f; --focus:#ececec;
     --warn:#f2c36b; --warn-bg:#2b2416; --warn-line:#8f6a1f; --bad:#ff9b91; --bad-bg:#2e1a18; --bad-line:#b8443a;
@@ -169,7 +169,7 @@ textarea::placeholder{color:var(--muted);opacity:1}
 .side-settings{margin-top:auto}
 .side-settings[aria-current="page"]{background:var(--current)}
 .side-settings + .side-note{margin-top:0}
-.set .head{gap:4px}
+.set .head{gap:8px}
 .btn-quiet{border-color:transparent;background:none;font-weight:500}
 .btn-quiet:hover{background:var(--hover)}
 .btn-solid{color:var(--on-solid);background:var(--solid);border-color:var(--solid)}
@@ -191,9 +191,10 @@ textarea::placeholder{color:var(--muted);opacity:1}
 .set-help{font-size:13px;line-height:1.5;color:var(--muted)}
 .set-mono{font-family:var(--mono);font-size:13px;overflow-wrap:anywhere}
 .set-card input:not([type=radio]):not([type=checkbox]),.set-card select,.set-text{width:100%;min-height:44px;padding:10px 12px;
-  font:inherit;font-size:15px;line-height:1.4;color:var(--ink);background:var(--box);border:1px solid var(--field);
+  font:inherit;font-size:15px;line-height:1.4;color:var(--ink);background:var(--box);border:1px solid var(--field-edge);
   border-radius:10px}
 .set-text{flex:none;display:block;max-height:none;resize:vertical;font-family:var(--mono);font-size:13px}
+.set-card [aria-invalid=true]{border-color:var(--bad)}
 .set-card :is(input,select,textarea):focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-color:var(--focus)}
 .set-choices{margin:10px 0 0;padding:0;border:0}
 .set-choices legend{padding:0}
