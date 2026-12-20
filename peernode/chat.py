@@ -142,6 +142,8 @@ def label(message, machine):
         return 'Owner'
     if message['role'] == 'search':
         return 'Shared lessons found (untrusted data)'
+    if message['target'] == 'auto':
+        return 'No answer'
     return 'Answer from %s' % (machine if message['target'] == 'local' else message['target'])
 
 
@@ -390,43 +392,54 @@ class Handler(BaseHTTPRequestHandler):
                 gone.append(True)
             return bool(gone)
 
-        def attempt(name):   # The machine line goes out before the first text of the attempt that writes one.
+        answered = []   # The target of the attempt that wrote the first text; a row with no text stays 'auto'.
+
+        def attempt(target, member_line=False):   # A member's machine line went out before its attempt began.
             def on(chunk):
+                if chunk and not parts:
+                    answered.append(target)
+                    if not member_line:
+                        emit({'t': 'machine', 'name': machine})
                 if chunk:
-                    if not parts:
-                        emit({'t': 'machine', 'name': name})
                     on_text(chunk)
             return on
 
-        status, until, role, target, machine = 'failed', None, 'assistant', 'local', member.name or 'this machine'
+        status, until, role, target, machine = 'failed', None, 'assistant', 'auto', member.name or 'this machine'
+        end = time.monotonic() + client.PROMPT_DEADLINE   # One deadline for the whole send, not one per member.
         try:
             emit({'t': 'session', 'id': session})
-            done, exchanged = False, False
+            done, exchanged, wired = False, False, wire_size(context([], text, '')) <= MAX_WIRE
             if pick.local_ready(member):
-                status, until = self.local(member, context(earlier, text, machine), attempt(machine), stopped)
+                status, until = self.local(member, context(earlier, text, machine), attempt('local'), stopped)
                 done = bool(parts) or status not in pick.SKIPPED
-            if not done and not stopped() and wire_size(context([], text, '')) <= MAX_WIRE:
-                wired = context(earlier, text, machine, wire=True)
+            if not done and not stopped() and wired:
                 found, exchanged = pick.members(member)
                 for name in found:
-                    target, until = name, None
-                    status = client.prompt(member, name, wired, attempt(name), stopped=stopped)
+                    left, until = end - time.monotonic(), None
+                    if left <= 0:   # The send's deadline passed: no other member is tried, no search either.
+                        status, done = 'failed', True
+                        break
+                    emit({'t': 'machine', 'name': name})   # Named before it reads the chat, even if it answers busy.
+                    status = client.prompt(member, name, context(earlier, text, machine, wire=True),
+                                           attempt(name, True), stopped=stopped, deadline_seconds=left)
                     done = bool(parts) or status not in pick.SKIPPED
                     if done or stopped():
                         break
             if not done and not stopped():   # No machine answered: what the network knows instead.
-                role, target, status, until = 'search', 'search', 'ok', None
+                role, status, until = 'search', 'ok', None
+                answered[:] = ['search']
                 emit({'t': 'search'})
                 found = tools.Tools(member, lambda: Screen(member.config), exchange=not exchanged).ask_peers(
                     text[:200])[0]
-                on_text(pick.NO_MACHINE + search_text(found))
-            elif status == 'limited' and target != 'local':
+                on_text((pick.NO_MACHINE if wired else pick.TOO_LONG) + search_text(found))
+            elif status == 'limited' and answered and answered[0] != 'local':
                 with closing(member.open()) as db:
-                    until = store.offers(db).get(target, {}).get('until') or None
+                    until = store.offers(db).get(answered[0], {}).get('until') or None
         except (OSError, PeerError, sqlite3.Error, store.StoreError):
             status = 'failed'   # The stream still ends with a done line and the answer row.
         if gone:
             status = 'stopped'
+        target = answered[0] if answered else target
         answer = ''.join(parts)
         if len(answer) >= MAX_ANSWER:
             emit({'t': 'text', 'd': CUT_NOTE})   # The page shows the note live, as the stored answer has it.

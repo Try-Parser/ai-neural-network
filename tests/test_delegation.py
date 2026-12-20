@@ -103,6 +103,8 @@ class DelegationTests(unittest.TestCase):
         with patch.object(client, 'prompt', side_effect=AssertionError('a too long prompt left the machine')):
             status, data = self.post('/api/send', too_long)
         self.assertEqual((status, json.loads(data.splitlines()[1])), (200, {'t': 'search'}))
+        self.assertTrue(json.loads(data.splitlines()[2])['d'].startswith(
+            'This message is too long to send to another machine. Here is what the network knows.'))
 
     def test_a_page_closed_during_a_delegated_answer_is_stored_as_stopped(self):
         self.plan([fc.init_event(), fc.text('first'), fc.text('x' * 40000), fc.text('y' * 20000), fc.result('z')],

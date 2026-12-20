@@ -120,8 +120,8 @@ class ChatRunTests(unittest.TestCase):
         with patch.object(chat.tools, 'Tools', side_effect=sqlite3.OperationalError('database is locked')):
             self.assertEqual(self.send('search it')[-1]['status'], 'failed')
         answers = [row for row in self.rows() if row['role'] != 'user']
-        self.assertEqual([(row['target'], row['status']) for row in answers],
-                         [('local', 'failed'), ('bob', 'failed'), ('search', 'failed')])
+        self.assertEqual([(row['target'], row['status']) for row in answers],   # No text: no machine is named.
+                         [('auto', 'failed'), ('auto', 'failed'), ('search', 'failed')])
 
     def test_a_local_answer_over_64_kib_is_cut_like_a_hosts_and_stored_as_cut(self):
         self.plan([fc.init_event(), fc.text('a' * 40000), fc.text('b' * 40000), fc.result('long')])

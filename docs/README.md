@@ -9,7 +9,8 @@ another) reads what other machines shared. Decision record: [ADR 0001](adr/0001-
 Nothing crosses machines without the owner at a terminal: a model can only queue a lesson (`publish_entry`), and
 `review` (it refuses without a terminal) decides what is published and what is used locally. Questions asked through
 `ask_peers` never leave the machine. The one exception is the chat page: when this machine cannot answer a prompt
-you send, the chat goes to another member whose owner turned `accept on`, and the answer names that machine.
+you send, the chat goes to up to 3 members whose owners turned `accept on`; each of them reads the whole chat, even
+one that then answers busy, limited or off, and the page names every one of them while the answer streams.
 
 ## Requirements
 
@@ -144,13 +145,15 @@ New chat, the conversation, a prompt box and the answer streamed as it is writte
 in `chat.sqlite3` in the data folder (at most 500 chats, 200 messages each, 50 MB; nothing is deleted for you).
 Each start prints the page address with a new key after `#k=`; open that address, and close the tab when `chat` stops.
 
-The node picks who answers each send, in this order; each answer is captioned "Answered by <machine>":
+The node picks who answers each send, in this order; each answer is captioned "Answered by <machine>", and a member
+that was tried first is named too ("Also sent to dave; answered by bob"). After a reload only the machine that
+answered is shown:
 
 | Order | Who answers |
 | --- | --- |
 | 1 | This machine, when its assistant is Claude, it is not at a usage limit and no other run is going: your own Claude Code answers with the peer-node search as its only tool |
-| 2 | Otherwise up to 3 members whose last offer was open (at most 15 minutes old; when none is, one exchange refreshes the offers first), tried in random order. A member answering busy, limited or off, or one that cannot be reached, before any text is skipped; an answer that fails after its first text is not sent anywhere else |
-| 3 | If none answered: "No machine can answer right now. Here is what the network knows", the `ask_peers` search of your cache, listed as untrusted data; no model runs |
+| 2 | Otherwise up to 3 members whose last offer was open (at most 15 minutes old; the exchange that refreshes the offers runs only when no fresh open member exists), tried in random order within one 190 s deadline for the whole send. A member answering busy, limited or off before any text (it has already received the whole chat), or one that cannot be reached, is skipped; an answer that fails after its first text, or a deadline that runs out, is not sent anywhere else. A prompt over 60 KiB as escaped JSON is never sent to a member |
+| 3 | If none answered: "No machine can answer right now. Here is what the network knows" (or "This message is too long to send to another machine. Here is what the network knows."), the `ask_peers` search of your cache, listed as untrusted data; no model runs |
 
 Setup is terminal-only:
 
@@ -217,7 +220,9 @@ Delegated prompts: your organisation's managed Claude Code settings, hooks and m
 and home folder path from answers (`accept on` says so every time). A plan with paid usage credits never reports a
 limit while credits last, so delegated prompts can spend your money up to your spend limit. The host's owner, its
 programs and its assistant provider can read a prompt sent to it. Chat page: when this machine cannot answer, the
-chat is sent to a member with no confirm step; the answer names the machine that read it. A member can claim open to
+chat is sent to members with no confirm step; a member that answers busy, limited or off has already received the
+whole chat. The page names every member it sent the chat to while the answer streams; after a reload only the
+machine that answered is shown. A member can claim open to
 attract prompts; the random order, at most 3 tries per send and the caption are the whole control. A limit is read only from the documented texts:
 another wording counts as a failed run, an unreadable reset time as 60 minutes; whether a real limit arrives in exactly
 that form is not proven yet. Only an error result's own text counts (never a turn-limit error, never a line the model

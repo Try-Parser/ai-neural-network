@@ -31,7 +31,7 @@ class PickTests(unittest.TestCase):
                 other.append_own(db, 'address', {'host': '127.0.0.1', 'port': 7700, 'mode': 'public'})
             fixture.deliver(other, self.alice)
             self.offer(name, 'open')
-        self.calls, self.plays = [], []
+        self.calls, self.plays, self.deadlines = [], [], []
         patcher = patch.object(client, 'prompt', self.fake_prompt)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -49,10 +49,13 @@ class PickTests(unittest.TestCase):
         with closing(self.alice.open()) as db:
             store.record_offer(db, name, {'state': state, 'until': 0})
 
-    def fake_prompt(self, node, name, text, on_text, stopped=lambda: False):
-        """Each call plays the next (chunks, status) of self.plays, whichever member the pick chose."""
+    def fake_prompt(self, node, name, text, on_text, stopped=lambda: False, deadline_seconds=None):
+        """Each call plays the next (chunks, status[, seconds it stalls first]) of self.plays, whichever member the
+        pick chose."""
         self.calls.append(name)
-        chunks, status = self.plays[len(self.calls) - 1]
+        self.deadlines.append(deadline_seconds)
+        chunks, status, *stall = self.plays[len(self.calls) - 1]
+        time.sleep(stall[0] if stall else 0)
         for chunk in chunks:
             on_text(chunk)
         return status
@@ -103,8 +106,10 @@ class PickTests(unittest.TestCase):
         self.configure(assistant={'kind': 'none'})
         self.plays = [([], 'busy'), (['second'], 'ok')]
         lines = self.send()
-        self.assertEqual(len(set(self.calls)), 2)
-        self.assertEqual([line for line in lines if line['t'] == 'machine'], [{'t': 'machine', 'name': self.calls[1]}])
+        self.assertEqual(len(set(self.calls)), 2)   # Both read the chat: both are named, in the order they were tried.
+        self.assertEqual([line for line in lines if line['t'] in ('machine', 'text')],
+                         [{'t': 'machine', 'name': self.calls[0]}, {'t': 'machine', 'name': self.calls[1]},
+                          {'t': 'text', 'd': 'second'}])
         self.assertEqual(self.answer_row()['target'], self.calls[1])
 
     def test_three_members_skipped_then_the_search_and_a_fourth_is_never_tried(self):
@@ -113,9 +118,39 @@ class PickTests(unittest.TestCase):
         lines = self.send()
         self.assertEqual(len(self.calls), 3)
         self.assertEqual(len(set(self.calls)), 3)
-        self.assertEqual([line['t'] for line in lines], ['session', 'search', 'text', 'done'])
-        self.assertTrue(lines[2]['d'].startswith('No machine can answer right now. Here is what the network knows'))
+        self.assertEqual([line['t'] for line in lines], ['session'] + ['machine'] * 3 + ['search', 'text', 'done'])
+        self.assertEqual([line['name'] for line in lines[1:4]], self.calls)
+        self.assertTrue(lines[5]['d'].startswith('No machine can answer right now. Here is what the network knows'))
         self.assertEqual(self.answer_row()['role'], 'search')
+
+    def test_one_deadline_for_the_whole_send_and_no_member_after_it(self):
+        self.configure(assistant={'kind': 'none'})
+        self.plays = [([], 'busy', 0.5), (['late'], 'ok')]   # A member that holds the connection, then says busy.
+        with patch.object(client, 'PROMPT_DEADLINE', 0.4):
+            lines = self.send()
+        self.assertEqual(len(self.calls), 1)
+        self.assertLessEqual(self.deadlines[0], 0.4)
+        self.assertEqual([line['t'] for line in lines], ['session', 'machine', 'done'])
+        self.assertEqual((lines[-1]['status'], self.answer_row()['target']), ('failed', 'auto'))
+
+    def test_later_members_get_only_what_is_left_of_the_deadline(self):
+        self.configure(assistant={'kind': 'none'})
+        self.plays = [([], 'busy', 0.3), (['second'], 'ok')]
+        with patch.object(client, 'PROMPT_DEADLINE', 5.0):
+            self.send()
+        self.assertEqual(len(self.calls), 2)
+        self.assertLessEqual(self.deadlines[1], self.deadlines[0] - 0.3)
+
+    def test_a_row_no_machine_wrote_is_stored_as_auto(self):
+        self.configure(assistant={'kind': 'none'})
+        self.plays = [([], 'busy'), (['second'], 'ok')]
+        with patch.object(chat.Handler, 'gone', lambda handler: len(self.calls) >= 1):   # Stop after a skipped one.
+            self.send()   # The page counts as gone, so no done line is written; the row says stopped.
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.answer_row(), {'role': 'assistant', 'target': 'auto', 'text': '', 'status': 'stopped'})
+        with patch.object(pick, 'members', side_effect=chat.sqlite3.OperationalError('locked')):
+            self.assertEqual(self.send()[-1]['status'], 'failed')   # An error before any attempt.
+        self.assertEqual(self.answer_row()['target'], 'auto')
 
     def test_a_failure_after_text_is_never_retried_elsewhere(self):
         self.configure(assistant={'kind': 'none'})

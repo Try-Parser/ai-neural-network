@@ -16,6 +16,7 @@ from .screen import Screen
 MAX_MEMBERS = 3
 SKIPPED = frozenset({'busy', 'limited', 'off', client.UNREACHABLE})
 NO_MACHINE = 'No machine can answer right now. Here is what the network knows.\n\n'
+TOO_LONG = 'This message is too long to send to another machine. Here is what the network knows.\n\n'
 _ORDER = random.SystemRandom()
 
 
@@ -42,7 +43,7 @@ def _open_members(member):
 def members(member):
     """(up to 3 open members in random order, whether an exchange ran). When none is open and some listening member's
     offer is stale or was never seen, one exchange refreshes the offers first; it is the send's only exchange (the
-    knowledge search after it reads the cache)."""
+    knowledge search after it reads the cache). The local run's own ask_peers tool calls may exchange too."""
     if not (member.folder / 'peer.sqlite3').is_file():
         return [], False
     names, found = _open_members(member)
