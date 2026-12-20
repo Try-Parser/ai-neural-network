@@ -5,7 +5,7 @@ polling), plus an owner key made at each start: printed in the URL fragment, sen
 every /api/ call and compared in constant time. POST also needs Origin equal to the page origin, JSON and at most
 64 KiB. No cookie, no CORS header. At most 4 requests at once, because one streams for minutes.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -30,8 +30,8 @@ CONCURRENT = 4
 FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js', 'text/javascript; charset=utf-8'),
          '/chat.css': ('chat.css', 'text/css; charset=utf-8')}
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY, title TEXT NOT NULL, created REAL NOT NULL,
-  updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+  created REAL NOT NULL, updated REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS messages(session INTEGER NOT NULL, seq INTEGER NOT NULL, role TEXT NOT NULL,
   target TEXT NOT NULL, text TEXT NOT NULL, status TEXT, created REAL NOT NULL, PRIMARY KEY(session, seq));
 """
@@ -40,6 +40,24 @@ CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
 
 class Full(Exception):
     pass
+
+
+@contextmanager
+def immediate(db):
+    """One write transaction taken at once (a second writer waits for the busy timeout, never reads stale rows)."""
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        yield db
+        db.execute('COMMIT')
+    except BaseException:
+        if db.in_transaction:
+            db.execute('ROLLBACK')
+        raise
+
+
+def wire_size(text):
+    """Bytes the text takes inside a JSON line written with ensure_ascii (the prompt request line)."""
+    return len(json.dumps(text)) - 2
 
 
 class Sessions:
@@ -72,30 +90,41 @@ class Sessions:
         return db.execute('SELECT 1 FROM sessions WHERE id=?', (session,)).fetchone() is not None
 
     def start_send(self, db, session, text, target):
-        """Check the caps, create the session when new, store the prompt; returns the session id."""
+        """Check the caps, create the session when new, store the prompt; returns the session id, or None when the
+        session was deleted meanwhile."""
         if self.size() > MAX_FILE:
             raise Full('The chat store passed 50 MB; delete old chats to send again (nothing is deleted for you).')
-        now = time.time()
-        if session is None:
-            if db.execute('SELECT COUNT(*) FROM sessions').fetchone()[0] >= MAX_SESSIONS:
-                raise Full('There are 500 chats; delete old chats to start a new one.')
-            session = db.execute('INSERT INTO sessions(title, created, updated) VALUES(?,?,?)',
-                                 (' '.join(text.split())[:60], now, now)).lastrowid
-        elif db.execute('SELECT COUNT(*) FROM messages WHERE session=?', (session,)).fetchone()[0] + 2 > MAX_MESSAGES:
-            raise Full('This chat holds 200 messages; start a new chat.')
-        self.add(db, session, 'user', target, text, None)
-        return session
+        with immediate(db):
+            now = time.time()
+            if session is None:
+                if db.execute('SELECT COUNT(*) FROM sessions').fetchone()[0] >= MAX_SESSIONS:
+                    raise Full('There are 500 chats; delete old chats to start a new one.')
+                session = db.execute('INSERT INTO sessions(title, created, updated) VALUES(?,?,?)',
+                                     (' '.join(text.split())[:60], now, now)).lastrowid
+            elif db.execute('SELECT COUNT(*) FROM messages WHERE session=?',
+                            (session,)).fetchone()[0] + 2 > MAX_MESSAGES:
+                raise Full('This chat holds 200 messages; start a new chat.')
+            return session if self._add(db, session, 'user', target, text, None) else None
 
     def add(self, db, session, role, target, text, status):
-        now = time.time()
-        seq = db.execute('SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session=?', (session,)).fetchone()[0]
-        db.execute('INSERT INTO messages(session, seq, role, target, text, status, created) VALUES(?,?,?,?,?,?,?)',
-                   (session, seq, role, target, text, status, now))
-        db.execute('UPDATE sessions SET updated=? WHERE id=?', (now, session))
+        """Store one message; nothing when the session was deleted (an answer finishing after Delete is dropped)."""
+        with immediate(db):
+            return self._add(db, session, role, target, text, status)
+
+    def _add(self, db, session, role, target, text, status):
+        now = time.time()   # The next seq and the row in one statement, and only while the session exists.
+        inserted = db.execute(
+            'INSERT INTO messages(session, seq, role, target, text, status, created) SELECT id, (SELECT '
+            'COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session=?), ?, ?, ?, ?, ? FROM sessions WHERE id=?',
+            (session, role, target, text, status, now, session)).rowcount
+        if inserted:
+            db.execute('UPDATE sessions SET updated=? WHERE id=?', (now, session))
+        return inserted == 1
 
     def delete(self, db, session):
-        db.execute('DELETE FROM messages WHERE session=?', (session,))
-        db.execute('DELETE FROM sessions WHERE id=?', (session,))
+        with immediate(db):
+            db.execute('DELETE FROM messages WHERE session=?', (session,))
+            db.execute('DELETE FROM sessions WHERE id=?', (session,))
 
 
 def label(message, machine):
@@ -330,6 +359,8 @@ class Handler(BaseHTTPRequestHandler):
                 session = sessions.start_send(db, session, text, target)
             except Full as error:
                 return self.json(409, {'error': str(error)})
+            if session is None:
+                return self.answer(404, b'Not found')
         self.send_response(200)
         for name, value in web.HEADERS.items():
             self.send_header(name, value)
