@@ -17,8 +17,8 @@ import sqlite3
 import threading
 import time
 
-from . import assistant, client, lock, store, tools, web
-from .crypto import NAME, PeerError
+from . import assistant, client, lock, pick, store, tools, web
+from .crypto import PeerError
 from .node import Node
 from .screen import Screen
 
@@ -169,12 +169,6 @@ def search_text(found):
         '- from %(from)s [%(topic)s] %(text)s' % item for item in items)
 
 
-def state_word(offer):
-    if offer['state'] == 'limited' and offer['until']:
-        return 'limited until %s' % time.strftime('%H:%M', time.localtime(offer['until']))
-    return offer['state']
-
-
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = True
@@ -298,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.checked(post=True) or not self.owner():
             return
         path = self.path.split('?', 1)[0]
-        if path not in ('/api/send', '/api/delete', '/api/refresh'):
+        if path not in ('/api/send', '/api/delete'):
             return self.answer(404, b'Not found')
         if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
             return self.json(400, {'error': 'JSON only.'})
@@ -314,8 +308,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(400, {'error': 'Not JSON.'})
         if not isinstance(body, dict):
             return self.json(400, {'error': 'Not a JSON object.'})
-        if path == '/api/refresh':
-            return self.refresh()
         if path == '/api/delete':
             return self.delete(body)
         return self.send(body)
@@ -327,30 +319,9 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = refuse
 
     def state(self):
+        """The machine's name and assistant; who answers a send is picked per send (pick.py), never by the page."""
         member = Node(self.server.folder)
-        kind = (member.config.get('assistant') or {}).get('kind') or 'none'
-        targets = [{'value': 'local', 'label': 'This machine (Claude)', 'state': 'open'}] if kind == 'claude' else []
-        targets.append({'value': 'search', 'label': 'Search shared knowledge', 'state': 'open'})
-        if (member.folder / 'peer.sqlite3').is_file():
-            with closing(member.open()) as db:
-                revoked, offers, listening = store.revoked(db), store.offers(db), store.addresses(db)
-                names = sorted({row['name'] for row in db.execute('SELECT name, fp FROM certs')
-                                if row['name'] != member.name and row['fp'] not in revoked})
-            for name in names:
-                offer = offers.get(name, {'state': 'unknown', 'until': 0}) if name in listening else {
-                    'state': 'off', 'until': 0}   # A member that only connects outward cannot receive a prompt.
-                targets.append({'value': name, 'label': name, 'state': state_word(offer)})
-        # The default is never a member: a prompt leaves the machine only when the owner picks one.
-        return {'machine': member.name or '', 'assistant': kind, 'targets': targets,
-                'default': 'local' if kind == 'claude' else 'search'}
-
-    def refresh(self):
-        member = Node(self.server.folder)
-        try:
-            client.ask(member, Screen(member.config))
-        except PeerError:
-            pass
-        self.json(200, self.state())
+        return {'machine': member.name or '', 'assistant': (member.config.get('assistant') or {}).get('kind') or 'none'}
 
     def delete(self, body):
         session = body.get('session')
@@ -372,16 +343,13 @@ class Handler(BaseHTTPRequestHandler):
             return True
 
     def send(self, body):
-        session, text, target = body.get('session'), body.get('text'), body.get('target')
+        session, text = body.get('session'), body.get('text')
+        if 'target' in body:   # An older page: the machine that answers is picked here, never named by the page.
+            return self.json(400, {'error': 'The machine that answers is picked for you; reload the page.'})
         if (session is not None and (not isinstance(session, int) or isinstance(session, bool))) or set(body) - {
-                'session', 'text', 'target'} or not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT:
+                'session', 'text'} or not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT:
             return self.json(400, {'error': 'A prompt is 1 to 8,000 characters.'})
         member, sessions = Node(self.server.folder), self.server.sessions
-        if not isinstance(target, str) or not (target in ('local', 'search') or (
-                NAME.fullmatch(target) and target != member.name)):
-            return self.json(400, {'error': 'Pick who answers.'})
-        if target not in ('local', 'search') and wire_size(context([], text, '')) > MAX_WIRE:
-            return self.json(400, {'error': 'This prompt is too long to send to another machine.'})
         if session is not None and session_id(session) is None:
             return self.answer(404, b'Not found')
         try:
@@ -389,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
                 if session is not None and not sessions.exists(db, session):
                     return self.answer(404, b'Not found')
                 earlier = sessions.messages(db, session) if session is not None else []
-                session = sessions.start_send(db, session, text, target)
+                session = sessions.start_send(db, session, text, 'auto')
         except Full as error:
             return self.json(409, {'error': str(error)})
         except sqlite3.Error:
@@ -417,22 +385,43 @@ class Handler(BaseHTTPRequestHandler):
             emit({'t': 'text', 'd': chunk})
 
         def stopped():
-            return bool(gone) or self.gone()
+            if not gone and self.gone():
+                gone.append(True)
+            return bool(gone)
 
-        status, until, role, machine = 'failed', None, 'assistant', member.name or 'this machine'
+        def attempt(name):   # The machine line goes out before the first text of the attempt that writes one.
+            def on(chunk):
+                if chunk:
+                    if not parts:
+                        emit({'t': 'machine', 'name': name})
+                    on_text(chunk)
+            return on
+
+        status, until, role, target, machine = 'failed', None, 'assistant', 'local', member.name or 'this machine'
         try:
             emit({'t': 'session', 'id': session})
-            if target == 'search':
-                role, status = 'search', 'ok'
-                on_text(search_text(tools.Tools(member, lambda: Screen(member.config)).ask_peers(text[:200])[0]))
-            elif target == 'local':
-                status, until = self.local(member, context(earlier, text, machine), on_text, stopped)
-            else:
-                status = client.prompt(member, target, context(earlier, text, machine, wire=True), on_text,
-                                       stopped=stopped)
-                if status == 'limited':
-                    with closing(member.open()) as db:
-                        until = store.offers(db).get(target, {}).get('until') or None
+            done, exchanged = False, False
+            if pick.local_ready(member):
+                status, until = self.local(member, context(earlier, text, machine), attempt(machine), stopped)
+                done = bool(parts) or status not in pick.SKIPPED
+            if not done and not stopped() and wire_size(context([], text, '')) <= MAX_WIRE:
+                wired = context(earlier, text, machine, wire=True)
+                found, exchanged = pick.members(member)
+                for name in found:
+                    target, until = name, None
+                    status = client.prompt(member, name, wired, attempt(name), stopped=stopped)
+                    done = bool(parts) or status not in pick.SKIPPED
+                    if done or stopped():
+                        break
+            if not done and not stopped():   # No machine answered: what the network knows instead.
+                role, target, status, until = 'search', 'search', 'ok', None
+                emit({'t': 'search'})
+                found = tools.Tools(member, lambda: Screen(member.config), exchange=not exchanged).ask_peers(
+                    text[:200])[0]
+                on_text(pick.NO_MACHINE + search_text(found))
+            elif status == 'limited' and target != 'local':
+                with closing(member.open()) as db:
+                    until = store.offers(db).get(target, {}).get('until') or None
         except (OSError, PeerError, sqlite3.Error, store.StoreError):
             status = 'failed'   # The stream still ends with a done line and the answer row.
         if gone:

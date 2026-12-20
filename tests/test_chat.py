@@ -1,4 +1,4 @@
-"""Chat page: owner key, Host/Origin checks, no CORS or cookie, loopback, sessions, streamed answers, the picker."""
+"""Chat page: owner key, Host/Origin checks, no CORS or cookie, loopback, sessions, streamed answers, no picker."""
 from contextlib import closing
 from http.client import HTTPConnection
 import json
@@ -57,8 +57,8 @@ class ChatTests(unittest.TestCase):
         connection.close()
         return response.status, response.headers, data
 
-    def send(self, text, target, session=None):
-        status, _, data = self.request('/api/send', {'session': session, 'text': text, 'target': target})
+    def send(self, text, session=None):
+        status, _, data = self.request('/api/send', {'session': session, 'text': text})
         self.assertEqual(status, 200, data)
         return [json.loads(line) for line in data.splitlines()]
 
@@ -68,16 +68,17 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.request('/api/state')[0], 200)
         self.assertEqual(self.request('/', key=False)[0], 200)
         self.assertEqual(self.request('/api/state', host='evil.example:80')[0], 421)
-        self.assertEqual(self.request('/api/refresh', {}, origin=False)[0], 403)
-        self.assertEqual(self.request('/api/refresh', {}, origin='http://evil.example')[0], 403)
-        self.assertEqual(self.request('/api/refresh', {}, key=False)[0], 401)
-        self.assertEqual(self.request('/api/refresh', {}, kind='text/plain')[0], 400)
-        self.assertEqual(self.request('/api/refresh', raw=b'{not json')[0], 400)
-        self.assertEqual(self.request('/api/refresh', raw=b'"' + b'a' * 70000 + b'"')[0], 413)
+        self.assertEqual(self.request('/api/delete', {}, origin=False)[0], 403)
+        self.assertEqual(self.request('/api/delete', {}, origin='http://evil.example')[0], 403)
+        self.assertEqual(self.request('/api/delete', {}, key=False)[0], 401)
+        self.assertEqual(self.request('/api/delete', {}, kind='text/plain')[0], 400)
+        self.assertEqual(self.request('/api/delete', raw=b'{not json')[0], 400)
+        self.assertEqual(self.request('/api/delete', raw=b'"' + b'a' * 70000 + b'"')[0], 413)
         self.assertEqual(self.request('/api/nothing')[0], 404)
+        self.assertEqual(self.request('/api/refresh', {})[0], 404)   # Who answers is picked per send.
 
     def test_no_cors_no_cookie_and_the_status_page_headers(self):
-        for path, body in (('/', None), ('/api/state', None), ('/api/state', {}), ('/api/refresh', {})):
+        for path, body in (('/', None), ('/api/state', None), ('/api/state', {}), ('/api/delete', {'session': 1})):
             status, headers, _ = self.request(path, body)
             with self.subTest(path=path, status=status):
                 self.assertFalse([name for name in headers if name.lower().startswith('access-control')])
@@ -124,10 +125,12 @@ class ChatTests(unittest.TestCase):
     def test_sessions_search_answers_and_delete(self):
         fixture.lesson(self.net.member('bob'), 'Write the failing test first, then the change.')
         fixture.deliver(nodes.Node(self.net.base / 'bob'), self.alice)
-        lines = self.send('how to write a failing test', 'search')
-        self.assertEqual([line['t'] for line in lines], ['session', 'text', 'done'])
+        self.configure(assistant={'kind': 'none'})   # No machine can answer: the knowledge search instead.
+        lines = self.send('how to write a failing test')
+        self.assertEqual([line['t'] for line in lines], ['session', 'search', 'text', 'done'])
         self.assertEqual(lines[-1]['status'], 'ok')
-        self.assertIn('untrusted', lines[1]['d'])
+        self.assertTrue(lines[2]['d'].startswith('No machine can answer right now. Here is what the network knows'))
+        self.assertIn('untrusted', lines[2]['d'])
         session = lines[0]['id']
         listing = json.loads(self.request('/api/sessions')[2])['sessions']
         self.assertEqual([item['title'] for item in listing], ['how to write a failing test'])
@@ -143,10 +146,12 @@ class ChatTests(unittest.TestCase):
         environ, record, _ = fc.plan(self, [fc.init_event(), fc.text('Hello'), fc.text(', world'),
                                             fc.result('Hello, world')])
         with patch.dict(os.environ, FAKE_CLAUDE_PLAN=environ['FAKE_CLAUDE_PLAN']):
-            first = self.send('first prompt', 'local')
+            first = self.send('first prompt')
+            self.assertEqual([line['t'] for line in first], ['session', 'machine', 'text', 'text', 'done'])
+            self.assertEqual(first[1], {'t': 'machine', 'name': 'alice'})
             self.assertEqual([line.get('d') for line in first if line['t'] == 'text'], ['Hello', ', world'])
             self.assertEqual(first[-1], {'t': 'done', 'status': 'ok'})
-            self.send('second prompt', 'local', session=first[0]['id'])
+            self.send('second prompt', session=first[0]['id'])
         carried = json.loads(record.read_text(encoding='utf-8'))['stdin']
         self.assertIn('Owner: first prompt', carried)
         self.assertIn('Answer from alice: Hello, world', carried)
@@ -154,52 +159,40 @@ class ChatTests(unittest.TestCase):
         detail = json.loads(self.request('/api/sessions/%d' % first[0]['id'])[2])
         self.assertEqual(detail['messages'][1]['text'], 'Hello, world')
 
-    def test_busy_limited_off_and_caps(self):
+    def test_this_machine_busy_limited_or_off_falls_back_to_the_search_when_no_member_answers(self):
         with lock.try_hold(self.alice.folder / assistant.RUN_LOCK) as held:
             self.assertTrue(held)
-            self.assertEqual(self.send('x', 'local')[-1]['status'], 'busy')
+            lines = self.send('x')
+        self.assertEqual(([line['t'] for line in lines][1], lines[-1]['status']), ('search', 'ok'))
         environ, _, _ = fc.plan(self, [fc.init_event(), fc.result("You've hit your session limit · resets 3pm",
                                                                   error=True)])
         with patch.dict(os.environ, FAKE_CLAUDE_PLAN=environ['FAKE_CLAUDE_PLAN']):
-            done = self.send('y', 'local')[-1]
-        self.assertEqual(done['status'], 'limited')
+            lines = self.send('y')   # The limit came before any text: the pick moves on.
+        self.assertEqual((lines[1]['t'], lines[-1]['status']), ('search', 'ok'))
         with closing(self.alice.open()) as db:
             limited = int(db.execute("SELECT value FROM meta WHERE key='limited_until'").fetchone()[0])
-        self.assertEqual(done['until'], limited)
+        self.assertGreater(limited, time.time())
+        with patch.object(chat.assistant, 'Run', side_effect=AssertionError('a limited machine started a run')):
+            self.assertEqual(self.send('z')[1]['t'], 'search')
+        with closing(self.alice.open()) as db:
+            store.clear_limited(db)
         self.configure(assistant={'kind': 'none'})
-        self.assertEqual(self.send('z', 'local')[-1]['status'], 'off')
+        self.assertEqual(self.send('z')[1]['t'], 'search')
         with patch.object(chat, 'MAX_FILE', 0):
-            self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q', 'target': 'search'})[0], 409)
-        self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q' * 8001, 'target': 'search'})[0], 400)
+            self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q'})[0], 409)
+        self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q' * 8001})[0], 400)
 
-    def test_picker_defaults_and_never_preselects_a_member(self):
-        bob = self.net.member('bob')
-        with closing(bob.open()) as db:
-            bob.append_own(db, 'address', {'host': '127.0.0.1', 'port': 7700, 'mode': 'public'})
-        fixture.deliver(bob, self.alice)
-        with closing(self.alice.open()) as db:
-            store.record_offer(db, 'bob', {'state': 'open', 'until': 0})
-        for path, body in (('/api/state', None), ('/api/refresh', {})):
-            state = json.loads(self.request(path, body)[2])
-            self.assertEqual(state['default'], 'local')
-            self.assertEqual([item['value'] for item in state['targets']], ['local', 'search', 'bob'])
-            self.assertEqual(state['targets'][2]['state'], 'open')
-        self.configure(assistant={'kind': 'none'})
+    def test_the_page_never_names_who_answers(self):
         state = json.loads(self.request('/api/state')[2])
-        self.assertEqual(state['default'], 'search')
-        self.assertNotIn('local', [item['value'] for item in state['targets']])
-        self.assertIn('select.value = page.state.default', (ROOT / 'peernode/web/chat.js').read_text(encoding='utf-8'))
-
-    def test_a_member_that_does_not_listen_is_off_and_offers_go_stale(self):
-        carol = self.net.member('carol')
-        fixture.lesson(carol, 'Keep each change small.')
-        fixture.deliver(carol, self.alice)
-        with closing(self.alice.open()) as db:
-            store.record_offer(db, 'carol', {'state': 'open', 'until': 0})
-            self.assertEqual(store.offers(db, time.time() + 16 * 60)['carol']['state'], 'unknown')
-        state = json.loads(self.request('/api/state')[2])
-        self.assertEqual({item['value']: item['state'] for item in state['targets']}['carol'], 'off')
-
+        self.assertEqual(state, {'machine': 'alice', 'assistant': 'claude'})
+        for target in ('local', 'search', 'bob', None):
+            with self.subTest(target=target):
+                status, _, data = self.request('/api/send', {'session': None, 'text': 'q', 'target': target})
+                self.assertEqual(status, 400)
+                self.assertIn('picked for you', json.loads(data)['error'])
+        self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q', 'other': 1})[0], 400)
+        with closing(self.server.sessions.connect()) as db:
+            self.assertEqual(self.server.sessions.listing(db), [])
 
 if __name__ == '__main__':
     unittest.main()

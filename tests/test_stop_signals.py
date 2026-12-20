@@ -102,7 +102,7 @@ class StopSignalTests(unittest.TestCase):
                     connection = HTTPConnection('127.0.0.1', port, timeout=60)
                     try:
                         connection.request('POST', '/api/send', body=json.dumps(
-                            {'session': None, 'text': 'long', 'target': 'local'}), headers={
+                            {'session': None, 'text': 'long'}), headers={
                             'Host': '127.0.0.1:%d' % port, 'Origin': 'http://127.0.0.1:%d' % port,
                             'Content-Type': 'application/json', 'X-Peer-Chat-Key': key})
                         connection.getresponse().read()

@@ -1,5 +1,6 @@
 """Delegated prompts end to end through the chat page: escaped sizes, a page closed mid-answer, serve stopping,
-older members without an offer, Refresh and the owner's way out of a stored limit."""
+older members without an offer, stale offers refreshed by one exchange and the owner's way out of a stored limit.
+Alice has no assistant of her own here, so every send is picked onto a member (section 18.5, rev 6.5)."""
 from contextlib import closing, redirect_stdout
 from http.client import HTTPConnection
 import io
@@ -34,6 +35,8 @@ class DelegationTests(unittest.TestCase):
         with closing(self.hub.open()) as db:
             self.hub.append_own(db, 'address', {'host': '127.0.0.1', 'port': self.listener.port, 'mode': 'public'})
         fixture.deliver(self.hub, self.alice)
+        with closing(self.alice.open()) as db:
+            store.record_offer(db, 'hub', {'state': 'open', 'until': 0})
         self.page = chat.Server(self.alice.folder, 0, ROOT / 'peernode.py')
         threading.Thread(target=self.page.serve_forever, daemon=True).start()
         self.addCleanup(self.page.server_close)
@@ -86,23 +89,25 @@ class DelegationTests(unittest.TestCase):
             session = sessions.start_send(db, None, 'é' * 7000, 'local')
             sessions.add(db, session, 'assistant', 'local', '漢字' * 3500, 'ok')
             sessions.add(db, session, 'user', 'hub', 'newest earlier turn ' + 'é' * 6000, None)
-        status, data = self.post('/api/send', {'session': session, 'text': '日本語 ' * 1000, 'target': 'hub'})
+        status, data = self.post('/api/send', {'session': session, 'text': '日本語 ' * 1000})
         lines = [json.loads(line) for line in data.splitlines()]
         self.assertEqual((status, lines[-1]), (200, {'t': 'done', 'status': 'ok'}))
+        self.assertEqual(lines[1], {'t': 'machine', 'name': 'hub'})
         self.assertEqual(''.join(line['d'] for line in lines if line['t'] == 'text'), answer)
         sent = json.loads(record.read_text(encoding='utf-8'))['stdin']
         self.assertLessEqual(chat.wire_size(sent), chat.MAX_WIRE)
         self.assertIn('newest earlier turn', sent)   # Newest kept first; the oldest turns did not fit.
         self.assertNotIn('漢字', sent)
         self.assertTrue(sent.endswith('New prompt:\n' + '日本語 ' * 1000))
-        too_long = {'session': None, 'text': '😀' * 6000, 'target': 'hub'}   # 12 bytes each as escaped JSON.
-        self.assertEqual(self.post('/api/send', too_long)[0], 400)
-        self.assertEqual(self.post('/api/send', dict(too_long, target='local'))[0], 200)
+        too_long = {'session': None, 'text': '😀' * 6000}   # 12 bytes each as escaped JSON: never leaves alice.
+        with patch.object(client, 'prompt', side_effect=AssertionError('a too long prompt left the machine')):
+            status, data = self.post('/api/send', too_long)
+        self.assertEqual((status, json.loads(data.splitlines()[1])), (200, {'t': 'search'}))
 
     def test_a_page_closed_during_a_delegated_answer_is_stored_as_stopped(self):
         self.plan([fc.init_event(), fc.text('first'), fc.text('x' * 40000), fc.text('y' * 20000), fc.result('z')],
                   pause=1.5)
-        body = json.dumps({'session': None, 'text': 'tell me', 'target': 'hub'}).encode()
+        body = json.dumps({'session': None, 'text': 'tell me'}).encode()
         raw = socket.create_connection(('127.0.0.1', self.page.port), timeout=30)
         head = ''.join('%s: %s\r\n' % pair for pair in dict(self.headers(), **{'Content-Length': len(body)}).items())
         raw.sendall(('POST /api/send HTTP/1.1\r\n' + head + '\r\n').encode() + body)
@@ -154,6 +159,8 @@ class DelegationTests(unittest.TestCase):
             return json.dumps(message).encode() + b'\n'
 
         fixture.seeds(self.alice, self.listener)
+        with closing(self.alice.open()) as db:   # The offer setUp recorded for the picks of the other tests.
+            db.execute('UPDATE peers SET offer=NULL, offer_until=NULL, offer_seen=NULL')
         with patch.object(client, 'request_for', lambda node, name: without_offer(build(node, name))), \
                 patch.object(server, 'respond', lambda *args: without_offer(answer(*args))):
             self.assertEqual(client.ask(self.alice, fixture.Screenless())['contacted'], ['hub'])
@@ -163,19 +170,33 @@ class DelegationTests(unittest.TestCase):
                 self.assertIsNotNone(row['last_ok'])
                 self.assertIsNone(row['offer'])
 
-    def test_refresh_updates_a_members_offer(self):
-        def hub_state():
-            status, data = self.post('/api/refresh', {})
-            self.assertEqual(status, 200)
-            return {item['value']: item['state'] for item in json.loads(data)['targets']}['hub']
+    def test_stale_offers_trigger_one_exchange_and_an_off_member_leaves_the_search(self):
+        self.plan([fc.init_event(), fc.text('fresh answer'), fc.result('fresh answer')])
+        asks, real = [], client.ask
 
-        self.assertEqual(hub_state(), 'open')
+        def counted(*args, **kwargs):
+            asks.append(args[0].name)
+            return real(*args, **kwargs)
+
+        def stale():
+            with closing(self.alice.open()) as db:
+                db.execute('UPDATE peers SET offer_seen=? WHERE name=?', (time.time() - 16 * 60, 'hub'))
+
+        stale()
+        with patch.object(client, 'ask', counted):
+            status, data = self.post('/api/send', {'session': None, 'text': 'q'})
+        lines = [json.loads(line) for line in data.splitlines()]
+        self.assertEqual((asks, lines[1], lines[-1]['status']), (['alice'], {'t': 'machine', 'name': 'hub'}, 'ok'))
+        with patch.object(client, 'ask', counted):   # Fresh now (the done line carried it): no second exchange.
+            self.post('/api/send', {'session': None, 'text': 'q'})
+        self.assertEqual(asks, ['alice'])
         self.switch(on=False)
-        self.assertEqual(hub_state(), 'off')
-        with closing(self.hub.open()) as db:
-            store.mark_limited(db, time.time() + 3600)
-        self.switch(on=True)
-        self.assertTrue(hub_state().startswith('limited until '))
+        stale()
+        with patch.object(client, 'ask', counted):   # One exchange, and the search after it reads the cache.
+            status, data = self.post('/api/send', {'session': None, 'text': 'q'})
+        self.assertEqual((asks, json.loads(data.splitlines()[1])), (['alice', 'alice'], {'t': 'search'}))
+        with closing(self.alice.open()) as db:
+            self.assertEqual(store.offers(db)['hub']['state'], 'off')
 
     def test_accept_on_clears_a_stored_limit(self):
         with closing(self.hub.open()) as db:

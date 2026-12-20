@@ -57,8 +57,8 @@ class ChatRunTests(unittest.TestCase):
         connection.close()
         return answer
 
-    def send(self, text, target, session=None):
-        status, _, data = self.call('POST', '/api/send', {'session': session, 'text': text, 'target': target})
+    def send(self, text, session=None):
+        status, _, data = self.call('POST', '/api/send', {'session': session, 'text': text})
         self.assertEqual(status, 200, data)
         return [json.loads(line) for line in data.splitlines()]
 
@@ -69,7 +69,7 @@ class ChatRunTests(unittest.TestCase):
     def test_an_answer_finishing_after_delete_is_dropped_and_never_joins_a_new_chat(self):
         self.plan([fc.init_event(), fc.text('late '), fc.text('answer'), fc.result('late answer')], pause=0.7)
         done = {}
-        thread = threading.Thread(target=lambda: done.update(lines=self.send('to be deleted', 'local')))
+        thread = threading.Thread(target=lambda: done.update(lines=self.send('to be deleted')))
         thread.start()
         for _ in range(100):
             listing = json.loads(self.call('GET', '/api/sessions')[2])['sessions']
@@ -80,19 +80,18 @@ class ChatRunTests(unittest.TestCase):
         self.assertEqual(self.call('POST', '/api/delete', {'session': old})[0], 200)
         thread.join(60)
         self.assertEqual(done['lines'][-1]['t'], 'done')
-        fresh = self.send('a new chat', 'search')[0]['id']
+        fresh = self.send('a new chat')[0]['id']
         self.assertNotEqual(fresh, old)   # A deleted id is never handed out again.
         with closing(self.server.sessions.connect()) as db:
             orphans = db.execute('SELECT COUNT(*) FROM messages WHERE session NOT IN (SELECT id FROM sessions)')
             self.assertEqual(orphans.fetchone()[0], 0)
-        self.assertEqual([(row['session'], row['role']) for row in self.rows()], [(fresh, 'user'), (fresh, 'search')])
+        self.assertEqual([(row['session'], row['role']) for row in self.rows()], [(fresh, 'user'), (fresh, 'assistant')])
 
     def test_closing_the_page_server_ends_a_running_answer_and_its_children(self):
         pidfile = Path(tempfile.mkdtemp()) / 'grandchild.pid'
         self.addCleanup(shutil.rmtree, pidfile.parent, True)
         self.plan([fc.init_event(), fc.text('one')], hold=60, grandchild=str(pidfile))
-        thread = threading.Thread(target=lambda: self.call('POST', '/api/send', {'session': None, 'text': 'long',
-                                                                                 'target': 'local'}))
+        thread = threading.Thread(target=lambda: self.call('POST', '/api/send', {'session': None, 'text': 'long'}))
         thread.start()
         for _ in range(200):
             if pidfile.exists() and pidfile.read_text().strip():
@@ -111,18 +110,22 @@ class ChatRunTests(unittest.TestCase):
         missing = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, missing, True)
         with patch.object(assistant, 'command', lambda pinned: [str(missing / 'no-such-claude')]):
-            self.assertEqual(self.send('cannot start', 'local')[-1], {'t': 'done', 'status': 'failed'})
-        with patch.object(chat.client, 'prompt', side_effect=PeerError('not a member yet')):
-            self.assertEqual(self.send('to bob', 'bob')[-1]['status'], 'failed')
+            self.assertEqual(self.send('cannot start')[-1], {'t': 'done', 'status': 'failed'})
+        config = nodes.read_config(self.alice.folder)
+        config['assistant'] = {'kind': 'none'}
+        nodes.write_config(self.alice.folder, config)
+        with patch.object(chat.pick, 'members', lambda member: (['bob'], False)), \
+                patch.object(chat.client, 'prompt', side_effect=PeerError('not a member yet')):
+            self.assertEqual(self.send('to bob')[-1]['status'], 'failed')
         with patch.object(chat.tools, 'Tools', side_effect=sqlite3.OperationalError('database is locked')):
-            self.assertEqual(self.send('search it', 'search')[-1]['status'], 'failed')
+            self.assertEqual(self.send('search it')[-1]['status'], 'failed')
         answers = [row for row in self.rows() if row['role'] != 'user']
         self.assertEqual([(row['target'], row['status']) for row in answers],
                          [('local', 'failed'), ('bob', 'failed'), ('search', 'failed')])
 
     def test_a_local_answer_over_64_kib_is_cut_like_a_hosts_and_stored_as_cut(self):
         self.plan([fc.init_event(), fc.text('a' * 40000), fc.text('b' * 40000), fc.result('long')])
-        lines = self.send('write a lot', 'local')
+        lines = self.send('write a lot')
         streamed = ''.join(line['d'] for line in lines if line['t'] == 'text')
         self.assertEqual((lines[-2], lines[-1]), ({'t': 'text', 'd': chat.CUT_NOTE}, {'t': 'done', 'status': 'ok'}))
         self.assertEqual(streamed, 'a' * 40000 + 'b' * (chat.MAX_ANSWER - 40000) + chat.CUT_NOTE)   # Live = stored.
@@ -136,12 +139,11 @@ class ChatRunTests(unittest.TestCase):
                 self.assertEqual(self.call('GET', path)[0], 404)
         for session in (0, -1, 2 ** 63, 2 ** 70, 2 ** 63 - 1):
             with self.subTest(session):
-                self.assertEqual(self.call('POST', '/api/send', {'session': session, 'text': 'x',
-                                                                 'target': 'search'})[0], 404)
+                self.assertEqual(self.call('POST', '/api/send', {'session': session, 'text': 'x'})[0], 404)
                 deleted = self.call('POST', '/api/delete', {'session': session})[0]
                 self.assertEqual(deleted, 200 if session == 2 ** 63 - 1 else 404)   # The largest id is in range.
         with patch.object(chat.Sessions, 'start_send', side_effect=sqlite3.OperationalError('database is locked')):
-            status, headers, data = self.call('POST', '/api/send', {'session': None, 'text': 'x', 'target': 'search'})
+            status, headers, data = self.call('POST', '/api/send', {'session': None, 'text': 'x'})
         self.assertEqual((status, headers.get('Content-Type')), (503, 'application/json'))
         self.assertIn('try again', json.loads(data)['error'])
         self.assertEqual(self.rows(), [])
