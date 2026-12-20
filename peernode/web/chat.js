@@ -242,7 +242,10 @@ async function send(text) {
     answer.status = answer.status || 'failed';   // A stream that ended without its done line failed.
   } catch (error) {
     if (page.controller.signal.aborted) answer.status = 'stopped';
-    else if (error.message !== 'key') { answer.reason = error.message; answer.status = answer.status || 'failed'; }
+    else if (error.message === 'key') {   // The page's key is from an earlier chat start: say so on the card too.
+      answer.reason = 'this page belongs to an earlier chat start. Open the new address the chat command printed.';
+      answer.status = 'failed';
+    } else { answer.reason = error.message; answer.status = answer.status || 'failed'; }
   } finally {
     node.removeAttribute('aria-busy');
     if (!answer.text) textBox.replaceChildren();
