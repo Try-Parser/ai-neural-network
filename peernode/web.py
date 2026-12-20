@@ -92,6 +92,33 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = refuse
 
 
+def read_body(handler, limit, drop_up_to=1024 * 1024):
+    """(body, refusal) read before any answer: a refusal sent while the body is unread makes Windows reset the
+    connection, and the client loses the answer. refusal is 400 without a Content-Length and 413 over limit (a body
+    up to drop_up_to bytes is read and dropped, a larger one closes the connection after the answer); (None, None)
+    when the read failed and nothing should be answered."""
+    try:
+        length = int(handler.headers.get('Content-Length', ''))
+    except ValueError:
+        handler.close_connection = True
+        return None, 400
+    try:
+        if 0 <= length <= limit:
+            return handler.rfile.read(length), None
+        if limit < length <= drop_up_to:
+            while length > 0:
+                chunk = handler.rfile.read(min(length, 65536))
+                if not chunk:
+                    break
+                length -= len(chunk)
+        else:
+            handler.close_connection = True
+    except OSError:
+        handler.close_connection = True
+        return None, None
+    return None, 413
+
+
 def serve(folder, port, out=print):
     server = Server(folder, port)
     out('Status page: http://127.0.0.1:%d/  (Ctrl+C stops it)' % server.port, flush=True)

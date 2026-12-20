@@ -204,8 +204,9 @@ Setup is terminal-only:
 - Your own prompts (typed on this machine's page and answered by this machine) run your own Claude Code with your
   settings, tools and permission rules, in your home folder, plus the plain peer-node server (`ask_peers` and
   `peer_status` allowed by the node; `ask_machine` only if your own rules allow it); as with your own `claude -p`, a
-  tool call your rules would ask about is refused (there is no one to answer the question). The page's stream
-  carries one `asked` line per `ask_machine` call of the run, refused calls included.
+  tool call your rules would ask about is refused (there is no one to answer the question). The page shows
+  `Asked <name>` above the answer for every `ask_machine` call of the run, refused calls included, while the answer
+  streams; it is not stored, so a reloaded chat no longer shows it.
 - A prompt from another machine stays locked down: its run uses `--restricted`, no built-in tool, no user or
   project settings, hooks, CLAUDE.md or memory, and no other MCP server, no git instructions or git status (git looks for no repository at or above the data folder); the run is
   stopped if Claude Code reports any other tool, a skill, a slash command, a plugin that is not built in or another

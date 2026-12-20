@@ -71,6 +71,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.request('/api/delete', {}, origin=False)[0], 403)
         self.assertEqual(self.request('/api/delete', {}, origin='http://evil.example')[0], 403)
         self.assertEqual(self.request('/api/delete', {}, key=False)[0], 401)
+        self.assertEqual(self.request('/api/delete', raw=b'"' + b'a' * 60000 + b'"', key=False)[0], 401)
         self.assertEqual(self.request('/api/delete', {}, kind='text/plain')[0], 400)
         self.assertEqual(self.request('/api/delete', raw=b'{not json')[0], 400)
         self.assertEqual(self.request('/api/delete', raw=b'"' + b'a' * 70000 + b'"')[0], 413)

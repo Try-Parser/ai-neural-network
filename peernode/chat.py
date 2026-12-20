@@ -293,6 +293,9 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(404, b'Not found')
 
     def do_POST(self):
+        raw, refused = web.read_body(self, MAX_BODY)   # Before any answer, refusals included.
+        if raw is None and refused is None:
+            return
         if not self.checked(post=True) or not self.owner():
             return
         path = self.path.split('?', 1)[0]
@@ -300,14 +303,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(404, b'Not found')
         if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
             return self.json(400, {'error': 'JSON only.'})
+        if refused is not None:
+            return self.json(refused, {'error': 'Content-Length is required.' if refused == 400 else 'At most 64 KiB.'})
         try:
-            length = int(self.headers.get('Content-Length', ''))
-        except ValueError:
-            return self.json(400, {'error': 'Content-Length is required.'})
-        if length > MAX_BODY or length < 0:
-            return self.json(413, {'error': 'At most 64 KiB.'})
-        try:
-            body = json.loads(self.rfile.read(length).decode('utf-8'))
+            body = json.loads(raw.decode('utf-8'))
         except (UnicodeDecodeError, ValueError, RecursionError):
             return self.json(400, {'error': 'Not JSON.'})
         if not isinstance(body, dict):

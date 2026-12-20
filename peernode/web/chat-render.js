@@ -36,12 +36,17 @@ function tag(text) {
 const named = (name, here) => name + (name === here ? ' (this machine)' : '');
 
 // Who read the chat and who answered: every machine the stream named (a member reads the whole chat even when it
-// answers busy), the one that wrote the text last; "AI" only on AI text. After a reload only the answerer is known.
+// answers busy), the one that wrote the text last; "AI" only on AI text. Above the card: the members this machine's
+// own run asked (ask_machine) and, on the search card, the members that read the chat. After a reload only the
+// answerer is known.
 function caption(node, message, here) {
   const line = node.querySelector('.msg-who');
   const others = (message.sent || []).filter((name) => name !== message.machine).map((name) => named(name, here));
   const also = node.querySelector('.msg-also');
-  also.textContent = message.role === 'search' && others.length ? 'Also sent to ' + others.join(', ') : '';
+  const above = [];
+  if ((message.asked || []).length) above.push('Asked ' + message.asked.join(', '));
+  if (message.role === 'search' && others.length) above.push('Also sent to ' + others.join(', '));
+  also.textContent = above.join('; ');
   also.hidden = !also.textContent;
   line.replaceChildren();
   if (message.role === 'search') {

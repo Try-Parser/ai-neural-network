@@ -184,7 +184,7 @@ async function send(text) {
     updateCount();
   }
   page.messages.push({role: 'user', text});
-  const answer = {role: 'assistant', machine: '', sent: [], text: '', status: null};
+  const answer = {role: 'assistant', machine: '', sent: [], asked: [], text: '', status: null};
   page.messages.push(answer);
   renderMessages();
   const node = $('messages').lastElementChild;
@@ -227,6 +227,9 @@ async function send(text) {
           loadSessions().catch(() => {});   // The new chat shows in the list at once (its rows stay locked).
         } else if (item.t === 'machine') {   // Named before each try: it reads the chat even if it answers busy.
           answer.sent.push(item.name);
+          caption(node, answer, here());
+        } else if (item.t === 'asked') {   // This machine's own run sent the chat on to a member: shown as it goes.
+          answer.asked.push(item.name);
           caption(node, answer, here());
         } else if (item.t === 'search') {
           answer.role = 'search';
