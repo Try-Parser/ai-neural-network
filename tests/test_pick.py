@@ -126,6 +126,22 @@ class PickTests(unittest.TestCase):
         self.assertEqual(self.answer_row(), {'role': 'assistant', 'target': self.calls[0], 'text': 'half an ',
                                              'status': 'failed'})
 
+    def test_a_limit_after_text_is_never_retried_elsewhere(self):
+        self.configure(assistant={'kind': 'none'})
+        self.plays = [(['partial '], 'limited'), (['duplicate'], 'ok')]
+        lines = self.send()
+        self.assertEqual((len(self.calls), lines[-1]['status']), (1, 'limited'))
+        self.assertEqual(self.answer_row()['text'], 'partial ')
+
+    def test_this_machine_limited_after_text_is_not_retried_on_a_member(self):
+        self.plays = [(['duplicate'], 'ok')]
+        environ, _, _ = fc.plan(self, [fc.init_event(), fc.text('started '),
+                                       fc.result("You've hit your session limit · resets 3pm", error=True)])
+        with patch.dict('os.environ', FAKE_CLAUDE_PLAN=environ['FAKE_CLAUDE_PLAN']):
+            lines = self.send()
+        self.assertEqual((self.calls, lines[-1]['status']), ([], 'limited'))
+        self.assertEqual(lines[1], {'t': 'machine', 'name': 'alice'})
+
     def test_a_failure_before_text_is_not_retried_either(self):
         self.configure(assistant={'kind': 'none'})
         self.plays = [([], 'failed'), (['duplicate'], 'ok')]
