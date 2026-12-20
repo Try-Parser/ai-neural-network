@@ -150,7 +150,7 @@ select{flex:1;min-width:0;max-width:340px;min-height:44px;padding:8px 10px;font:
   .icon-btn.only-narrow{display:grid}
   .side{position:fixed;inset:0 auto 0 0;z-index:20;width:min(320px,86vw);visibility:hidden;opacity:0;
     box-shadow:0 0 40px rgb(2 6 23 / 30%);transition:opacity .15s,visibility .15s}
-  .side.open{visibility:visible;opacity:1}
+  .side.open{visibility:visible;opacity:1;transition:opacity .15s}   /* Visible at once, so focus can move in. */
   .scrim{position:fixed;inset:0;z-index:10;background:var(--scrim)}
   .head{padding:8px 12px}
   .messages{padding:16px 16px 12px}
