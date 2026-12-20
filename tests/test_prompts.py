@@ -58,7 +58,7 @@ class PromptTests(unittest.TestCase):
         seen = json.loads(record.read_text(encoding='utf-8'))
         self.assertEqual(seen['stdin'], SECRET)
         self.assertEqual(seen['argv'][seen['argv'].index('--mcp-config') + 1].count('--no-exchange'), 1)
-        self.assertEqual(seen['argv'][len(fc.FAKE_COMMAND):], assistant.argv(
+        self.assertEqual(seen['argv'], assistant.argv(
             [], assistant.mcp_command(ROOT / 'peernode.py', self.hub.folder, exchange=False)))   # The locked list.
         self.assertEqual((seen['env']['CLAUDE_CODE_DISABLE_CLAUDE_MDS'], seen['env']['ENABLE_CLAUDEAI_MCP_SERVERS']),
                          ('1', 'false'))
