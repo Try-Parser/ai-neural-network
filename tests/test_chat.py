@@ -104,7 +104,7 @@ class ChatTests(unittest.TestCase):
             chat.Server(self.alice.folder, self.port, ROOT / 'peernode.py')
 
     def test_page_script_uses_textcontent_only_and_removes_the_key_from_the_address(self):
-        for name in ('chat.js', 'chat-render.js'):
+        for name in ('chat.js', 'chat-render.js', 'settings.js'):
             with self.subTest(name):
                 text = (ROOT / 'peernode' / 'web' / name).read_text(encoding='utf-8')
                 for markup in ('innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write'):
