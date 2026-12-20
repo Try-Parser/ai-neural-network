@@ -24,7 +24,7 @@ function speak(text) {
 
 function card(id, title, description, ...kids) {
   return el('section', {id, className: 'set-card', 'aria-labelledby': id + '-title'},
-    el('h2', {id: id + '-title', text: title}), description ? el('p', {className: 'set-desc', text: description}) : null,
+    el('h2', {id: id + '-title', tabindex: '-1', text: title}), description ? el('p', {className: 'set-desc', text: description}) : null,
     ...kids);
 }
 
@@ -84,8 +84,8 @@ async function perform(key, run) {
     set.out[key] = {...set.out[key], text: result.text || 'Done.', lines: result.lines || []};
     await load();
     speak(set.out[key].text);
-    const again = $(key + '-go');
-    if (again) again.focus(); else $('settings-title').focus();
+    // The same button again, else the next step's heading (a step's form goes once it is done).
+    ($(key + '-go') || (result.next && $(result.next)) || $('settings-title')).focus();
   } catch (error) {
     if (error.message === 'key') return;
     $(key + '-msg').className = 'set-msg set-error';
@@ -146,8 +146,8 @@ function machineCard(m) {
       ? ' — a new key (init --rotate) is a terminal command.' : '')
     : el('div', {}, field('set-name', 'Name of this machine', input({maxlength: '40', autocapitalize: 'none'}),
       '1 to 40 of a–z, 0–9 and "-". The key is made on this machine and never leaves it.'),
-    action('init', 'Make this machine\'s key', async () => ({text: 'Key made.', lines: (await post('init',
-      {name: value('set-name').trim()})).lines}), true));
+    action('init', 'Make this machine\'s key', async () => ({text: 'Key made.', next: 'set-join-title',
+      lines: (await post('init', {name: value('set-name').trim()})).lines}), true));
   const daily = input({type: 'number', min: '1', max: '500', value: String(m.accept.daily), inputmode: 'numeric'});
   return card('set-machine', 'This machine', 'Its name, the assistant that answers here, and prompts from members.',
     name,
@@ -186,7 +186,7 @@ function joinCard(m) {
       field('set-cert', 'This machine\'s certificate', box({}), 'One BEGIN CERTIFICATE block. Never paste a key here.'),
       field('set-netcert', 'Network certificate', box({}), 'One BEGIN CERTIFICATE block (network.crt).'),
       field('set-fp', 'Network fingerprint the owner told you', input({}), '64 hexadecimal characters; spaces and colons are fine.'),
-      action('join', 'Join the network', async () => ({text: 'Joined.', lines: (await post('join', {certificate:
+      action('join', 'Join the network', async () => ({text: 'Joined.', next: 'set-conn-title', lines: (await post('join', {certificate:
         value('set-cert'), networkCertificate: value('set-netcert'), fingerprint: value('set-fp')})).lines}), true));
   }
   return card('set-join', 'Join a network', 'Joining pins the network certificate as the only one this machine trusts.',

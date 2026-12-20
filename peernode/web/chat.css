@@ -218,8 +218,8 @@ textarea::placeholder{color:var(--muted);opacity:1}
 .chip-revoked,.chip-forked,.chip-flooding{color:var(--bad);border-color:var(--bad-line)}
 .chip-offline{color:var(--warn);border-color:var(--warn-line)}
 .set-lines{white-space:pre-line}
-.set h1:focus{outline:none}
-.set h1:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.set :is(h1,h2):focus{outline:none}
+.set :is(h1,h2):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media (max-width: 899px){
   .set-col{padding:4px 12px 48px}
   .set-card{padding:16px}
