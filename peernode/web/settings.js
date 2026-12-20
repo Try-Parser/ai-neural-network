@@ -143,7 +143,7 @@ const picked = (name) => (document.querySelector('input[name="' + name + '"]:che
 function machineCard(m) {
   const name = m.hasKey
     ? el('p', {className: 'set-fact'}, 'Name: ', el('strong', {text: m.name || '(no name)'}), m.hasKey && m.name
-      ? ' — a new key (init --rotate) is a terminal command.' : '')
+      ? '. A new key (init --rotate) is a terminal command.' : '')
     : el('div', {}, field('set-name', 'Name of this machine', input({maxlength: '40', autocapitalize: 'none'}),
       '1 to 40 of a–z, 0–9 and "-". The key is made on this machine and never leaves it.'),
     action('init', 'Make this machine\'s key', async () => ({text: 'Key made.', next: 'set-join-title',
@@ -198,7 +198,7 @@ function connectionsCard(m) {
     return card('set-conn', 'Connections', null, el('p', {className: 'set-fact', text: 'Join a network first.'}));
   }
   const list = el('ul', {className: 'set-list'}, ...m.seeds.map((seed) => el('li', {className: 'set-item'},
-    el('span', {className: 'set-mono', text: seed}),
+    el('span', {className: 'set-mono set-grow', text: seed}),
     el('button', {type: 'button', className: 'btn btn-small', text: 'Remove', 'aria-label': 'Remove seed ' + seed,
       on: () => perform('seeds', async () => ({text: 'Removed ' + seed + '.', lines: (await post('seeds',
         {action: 'remove', seed})).lines}))}))));

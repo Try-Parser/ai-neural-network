@@ -196,6 +196,7 @@ textarea::placeholder{color:var(--muted);opacity:1}
 .set-text{flex:none;display:block;max-height:none;resize:vertical;font-family:var(--mono);font-size:13px}
 .set-card :is(input,select,textarea):focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-color:var(--focus)}
 .set-choices{margin:10px 0 0;padding:0;border:0}
+.set-choices legend{padding:0}
 .set-choice{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}
 .set-choice input{width:20px;height:20px;margin:0;flex:none;accent-color:var(--solid)}
 .set-choice input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
