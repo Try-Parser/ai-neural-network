@@ -91,25 +91,28 @@ h1{flex:1;min-width:0;font-size:16px;font-weight:600;line-height:1.3;overflow:hi
 /* Answers drawn as Markdown: headings sized for a chat column, code in the system monospace font, tables and code
    blocks scroll sideways inside the answer, never the page; links underlined, so not shown by colour alone. */
 .msg-text.md{white-space:normal}
-.md>*+*{margin-top:12px}
-.md :is(h4,h5,h6){margin:20px 0 0;line-height:1.35;font-weight:600}
-.md>:is(h4,h5,h6):first-child{margin-top:0}
+.md :is(p,ul,ol,blockquote,pre,table,h4,h5,h6){margin:0}
+.msg-text.md>*+*{margin-top:12px}   /* One gap between blocks; more above a heading or a rule. */
+.msg-text.md>:is(h4,h5,h6):not(:first-child){margin-top:20px}
+.md :is(h4,h5,h6){line-height:1.35;font-weight:600}
 .md h4{font-size:1.25rem}
 .md h5{font-size:1.125rem}
 .md h6{font-size:1rem}
-.md :is(ul,ol){margin:0;padding-left:1.6em}
+.md :is(ul,ol){padding-left:1.6em}
 .md ul{list-style:disc}
 .md ol{list-style:decimal}
 .md :is(ul,ol) :is(ul,ol){margin-top:4px}
 .md ul ul{list-style:circle}
 .md li+li{margin-top:4px}
 .md li::marker{color:var(--muted)}
-.md blockquote{margin:0;padding:2px 0 2px 14px;border-left:3px solid var(--field);color:var(--muted)}
-.md hr{height:0;margin:20px 0;border:0;border-top:1px solid var(--line)}
+.md blockquote{padding:2px 0 2px 14px;border-left:3px solid var(--field);color:var(--muted)}
+.md blockquote>*+*{margin-top:8px}
+.msg-text.md>hr{margin:20px 0}
+.md hr{height:0;border:0;border-top:1px solid var(--line)}
 .md a{color:var(--link);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
 .md code{font-family:var(--mono);font-size:.875em;padding:1px 5px;border-radius:6px;background:var(--code-bg);
   border:1px solid var(--code-line)}
-.md pre{margin:0;padding:12px 14px;overflow-x:auto;border:1px solid var(--code-line);border-radius:12px;
+.md pre{padding:12px 14px;overflow-x:auto;border:1px solid var(--code-line);border-radius:12px;
   background:var(--code-bg);line-height:1.5}
 .md pre code{display:block;padding:0;border:0;background:none;font-size:.875rem;white-space:pre;tab-size:4}
 .md div{max-width:100%;overflow-x:auto}   /* The table wrapper, the only div an answer has. */
