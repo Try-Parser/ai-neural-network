@@ -16,8 +16,10 @@
         <button type="button" id="side-close" class="icon-btn only-narrow" aria-label="Close chats">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
-      <button type="button" id="new-chat" class="btn btn-block" aria-describedby="busy-note"><svg class="icon" viewBox="0 0 24 24"
+      <button type="button" id="new-chat" class="btn btn-block"><svg class="icon" viewBox="0 0 24 24"
         aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+      <p id="side-busy" class="side-busy" hidden>An answer is being written. Stop it or wait for it to finish to open, start
+        or delete a chat.</p>
       <h2 id="side-title" class="overline">Your chats</h2>
       <ul id="sessions" class="sessions"></ul>
       <p id="sessions-empty" class="side-empty" hidden>No chats yet. Your first prompt starts one.</p>
@@ -32,9 +34,8 @@
           aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path
           d="M4 6h16M4 12h16M4 18h16"/></svg></button>
         <h1 id="chat-title">New chat</h1>
-        <button type="button" id="new-chat-top" class="icon-btn only-narrow" aria-label="New chat"
-          aria-describedby="busy-note"><svg class="icon"
-          viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" id="new-chat-top" class="icon-btn only-narrow" aria-label="New chat"><svg
+          class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </header>
       <p id="notice" class="notice" role="alert" hidden></p>
       <section id="messages" class="messages" aria-label="Conversation">
@@ -54,25 +55,27 @@
       <form id="composer" class="composer">
         <div class="composer-box">
           <label for="prompt" class="sr-only">Prompt</label>
-          <textarea id="prompt" rows="2" maxlength="8000" placeholder="Ask something. Enter sends, Shift+Enter adds a line." aria-describedby="prompt-help"></textarea>
+          <textarea id="prompt" rows="2" maxlength="8000" placeholder="Ask something" aria-describedby="prompt-help"></textarea>
           <div class="composer-row">
             <div class="pick">
               <label for="target" class="pick-label">Answer from</label>
               <select id="target" aria-describedby="target-note"></select>
             </div>
             <div class="send-side">
-              <p id="prompt-help" class="help"><span class="sr-only">Enter sends, Shift+Enter starts a new line. </span><span
-                id="count">0</span> / 8000</p>
-              <button type="submit" id="send" class="btn btn-primary"></button>
+              <p id="busy-note" class="busy-note" hidden>Chats unlock when this answer ends or you stop it.</p>
+              <button type="submit" id="send" class="btn btn-primary">Send</button>
             </div>
           </div>
-        </div>
-        <p id="target-note" class="target-note"></p>
-        <p id="busy-note" class="target-note" hidden>An answer is being written. Stop it or wait for it to finish to
-          open, start or delete a chat.</p>
-        <div class="composer-foot">
-          <p id="others" class="others"></p>
-          <button type="button" id="refresh" class="btn btn-quiet">Check machines again</button>
+          <p id="target-note" class="target-note"></p>
+          <div class="box-foot">
+            <p id="prompt-help" class="help"><span class="keys">Enter to send · Shift+Enter for a new line</span><span
+              id="count" class="count" hidden></span></p>
+            <div class="others">
+              <p id="others"></p>
+              <details id="others-more" hidden><summary id="others-sum"></summary><p id="others-list"></p></details>
+              <button type="button" id="refresh" class="btn btn-quiet">Check again</button>
+            </div>
+          </div>
         </div>
       </form>
       <p id="live" class="sr-only" role="status" aria-live="polite"></p>

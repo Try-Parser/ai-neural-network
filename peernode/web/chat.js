@@ -4,8 +4,9 @@
 const KEY_NAME = 'peer-chat-key';
 const SVG = 'http://www.w3.org/2000/svg';
 const $ = (id) => document.getElementById(id);
-const page = {key: '', state: null, session: null, messages: [], controller: null, lastPrompt: ''};
+const page = {key: '', state: null, session: null, messages: [], controller: null, lastPrompt: '', atLimit: false};
 const narrow = window.matchMedia('(max-width: 899px)');
+const coarse = window.matchMedia('(pointer: coarse)');   // Touch keyboards: Enter adds a line, Send sends.
 
 function takeKey() {
   const match = /(?:^#|&)k=([A-Za-z0-9_-]{20,100})/.exec(location.hash);
@@ -14,6 +15,10 @@ function takeKey() {
     history.replaceState(history.state, '', location.pathname + location.search);   // The key leaves the address bar.
   }
   page.key = sessionStorage.getItem(KEY_NAME) || '';
+}
+
+function say(text) {   // One polite live region; a repeated message still changes, so it is read again.
+  $('live').textContent = $('live').textContent === text ? text + '\u00a0' : text;
 }
 
 function notice(text) {
@@ -71,8 +76,9 @@ function stateWords(state) {
   return state;
 }
 
-function renderTargets() {
+function renderTargets(keepPick) {
   const select = $('target');
+  const picked = select.value;
   select.replaceChildren();
   const here = document.createElement('optgroup');
   here.label = 'On this machine';
@@ -85,16 +91,20 @@ function renderTargets() {
     const member = isMember(item.value);
     option.textContent = member ? item.label + (item.state === 'open' ? '' : ' - ' + stateWords(item.state)) : item.label;
     option.disabled = item.state !== 'open';
-    if (member && item.state !== 'open') others.push(item.label + ' (' + stateWords(item.state) + ')');
+    if (member && item.state !== 'open') others.push(item.label + ': ' + stateWords(item.state));
     (member ? away : here).append(option);
   }
   select.append(here);
   if (away.children.length) select.append(away);
   document.querySelector('.choice[data-target="member"]').closest('li').hidden = !away.children.length;
   select.value = page.state.default;   // Never a member: a prompt leaves the machine only when the owner picks one.
+  if (keepPick && [...select.options].some((option) => option.value === picked && !option.disabled)) select.value = picked;
   $('machine').textContent = page.state.machine ? '- ' + page.state.machine : '';
-  $('others').textContent = !away.children.length ? 'No other machines in your network yet.'
-    : others.length ? 'Not available now: ' + others.join(', ') + '.' : 'Every other machine takes prompts now.';
+  $('others').textContent = away.children.length ? 'Other machines take prompts' : 'No other machines yet';
+  $('others').hidden = others.length > 0;
+  $('others-more').hidden = !others.length;
+  $('others-sum').textContent = others.length + (others.length === 1 ? ' machine' : ' machines') + ' unavailable';
+  $('others-list').textContent = others.join('. ') + '.';
   updateSend();
 }
 
@@ -104,7 +114,10 @@ function lockChats() {
   for (const button of document.querySelectorAll('.session-open, .session-del, #new-chat, #new-chat-top')) {
     button.disabled = busy;
   }
-  $('busy-note').hidden = !busy;
+  for (const [id, note] of [['new-chat', 'side-busy'], ['new-chat-top', 'busy-note']]) {   // The reason, only while busy.
+    if (busy) $(id).setAttribute('aria-describedby', note); else $(id).removeAttribute('aria-describedby');
+  }
+  $('busy-note').hidden = $('side-busy').hidden = !busy;
 }
 
 function updateSend() {
@@ -122,20 +135,20 @@ function updateSend() {
   note.replaceChildren();
   if (target === 'local') {
     button.textContent = 'Send';
-    note.textContent = 'Answered by the AI on ' + machine() + '. Nothing leaves this machine.';
+    note.textContent = 'Answered on ' + machine() + '. Nothing leaves this machine.';
   } else if (target === 'search') {
     button.textContent = 'Search';
-    note.textContent = 'Lists lessons other machines shared. No AI answer; treat the results as untrusted.';
+    note.textContent = 'Lists lessons others shared. No AI answer; results are untrusted.';
   } else {
     button.textContent = 'Send to ' + target;
     note.append(icon(ICONS.away), target + ' and its owner will read this whole chat.');
   }
 }
 
-async function loadState(refresh) {
+async function loadState(refresh, keepPick) {
   const response = refresh ? await api('/api/refresh', {}) : await api('/api/state');
   page.state = await response.json();
-  renderTargets();
+  renderTargets(keepPick);
 }
 
 async function loadSessions() {
@@ -143,7 +156,7 @@ async function loadSessions() {
   const list = $('sessions');
   list.replaceChildren();
   const items = (await response.json()).sessions;
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const row = document.createElement('li');
     row.className = 'session';
     const open = document.createElement('button');
@@ -152,19 +165,30 @@ async function loadSessions() {
     open.textContent = item.title;
     open.title = item.title;
     if (item.id === page.session) open.setAttribute('aria-current', 'page');
-    open.addEventListener('click', () => { closeSide(false); choose(item.id, true); });
+    open.addEventListener('click', async () => {
+      const drawer = $('side').classList.contains('open');
+      closeSide(drawer);   // Phone: the list closes, so focus goes back to Show chats.
+      await choose(item.id, true);
+      if (!drawer) focusRow();
+    });
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'session-del';
     remove.title = 'Delete';
     remove.setAttribute('aria-label', 'Delete chat ' + item.title);
     remove.append(icon(ICONS.trash));
-    remove.addEventListener('click', () => removeSession(item));
+    remove.addEventListener('click', () => removeSession(item, index));
     open.disabled = remove.disabled = Boolean(page.controller);
     row.append(open, remove);
     list.append(row);
   }
   $('sessions-empty').hidden = items.length > 0;
+}
+
+function focusRow(index) {   // The chat now open, else the row now at index, else New chat.
+  const rows = $('sessions').querySelectorAll('.session-open');
+  const current = $('sessions').querySelector('[aria-current="page"]');
+  (index === undefined ? current : rows[Math.min(index, rows.length - 1)] || current || $('new-chat')).focus();
 }
 
 function tag(text, away) {
@@ -182,10 +206,11 @@ function article(message) {
   if (message.role === 'user') {
     who.textContent = 'You, to ' + targetName(message.target);
   } else if (message.role === 'search') {
-    who.append('Shared lessons', tag('untrusted data, not an AI answer'));
-  } else {
+    who.append('Search results', tag('untrusted data, not an AI answer'));
+  } else {   // "AI" only on AI text: limited, off, busy, failed and empty stopped answers name the machine only.
     const away = isMember(message.target);
-    who.append(away ? message.target : machine(), tag('AI'), tag(away ? 'another machine' : 'this machine', away));
+    who.append(away ? message.target : machine(), tag(away ? 'another machine' : 'this machine', away));
+    if (message.text) who.lastChild.before(tag('AI'));
   }
   const text = document.createElement('div');
   text.className = 'msg-text';
@@ -277,24 +302,29 @@ function confirmDialog(title, text, ok, danger) {
   });
 }
 
-async function removeSession(item) {
+async function removeSession(item, index) {
   if (page.controller) return;
   if (!await confirmDialog('Delete this chat?', '"' + item.title + '" and its answers are removed from this machine. ' +
     'This cannot be undone.', 'Delete chat', true)) return;
   await api('/api/delete', {session: item.id});
   if (page.session === item.id) await choose(null, true);
   else await loadSessions();
+  focusRow(index);   // The trash button the dialog gave focus back to is gone.
 }
 
 async function send() {
   const text = $('prompt').value;
   const target = $('target').value;
-  if (!text.trim()) return;
+  if (!text.trim()) {
+    $('prompt').focus();
+    say('Type a prompt first');
+    return;
+  }
   const member = isMember(target);
   const sentBefore = page.messages.some((message) => message.role === 'user' && message.target === target);
   if (member && !sentBefore && !await confirmDialog('Send to ' + target + '?', 'This sends your message and this chat ' +
       'so far (your earlier messages and answers) to ' + target + '. Its AI and its owner can read all of it. Nothing ' +
-      'leaves this machine until you choose Send.', 'Send to ' + target)) {
+      'leaves this machine until you choose Send to ' + target + '.', 'Send to ' + target)) {
     return;
   }
   notice('');
@@ -315,7 +345,7 @@ async function send() {
     (member ? target : 'the AI on ' + machine()) + '...');
   textBox.append(waiting);
   node.setAttribute('aria-busy', 'true');
-  $('live').textContent = target === 'search' ? 'Searching' : 'Sent to ' + targetName(target);
+  say(target === 'search' ? 'Searching' : 'Sent to ' + targetName(target));
   page.controller = new AbortController();
   updateSend();
   $('messages').scrollTop = $('messages').scrollHeight;   // The busy line under the prompt box took room.
@@ -340,6 +370,7 @@ async function send() {
           page.session = item.id;
           history.pushState({s: item.id}, '', '/?s=' + item.id);
         } else if (item.t === 'text') {
+          if (!answer.text && answer.role === 'assistant') node.querySelector('.msg-who').lastChild.before(tag('AI'));
           answer.text += item.d;
           textBox.textContent = answer.text;
           $('messages').scrollTop = $('messages').scrollHeight;
@@ -359,14 +390,19 @@ async function send() {
     updateSend();
   }
   if (answer.status && answer.status !== 'ok') showState(node, answer);
-  $('live').textContent = answer.status === 'ok' ? 'Answer finished' : stateText(answer)[0];
+  say(answer.status === 'ok' ? 'Answer finished' : stateText(answer)[0]);
+  if (answer.status === 'limited' || answer.status === 'off') loadState(false, true).catch(() => {});   // Picker catches up.
   await loadSessions();
   const title = $('sessions').querySelector('[aria-current="page"]');
   if (title) $('chat-title').textContent = title.textContent;
 }
 
-function updateCount() {
-  $('count').textContent = String($('prompt').value.length);
+function updateCount() {   // Shown only near the limit; the limit itself is announced once.
+  const length = $('prompt').value.length;
+  $('count').hidden = length < 7000;
+  $('count').textContent = length.toLocaleString() + ' / ' + (8000).toLocaleString();
+  if (length >= 8000 && !page.atLimit) say('Character limit reached: ' + (8000).toLocaleString() + '.');
+  page.atLimit = length >= 8000;
 }
 
 // Chats drawer below 900 px: the list slides over the page, the rest goes inert, Escape or the scrim closes it.
@@ -375,7 +411,7 @@ function openSide() {
   $('scrim').hidden = false;
   $('main').inert = true;
   $('side-open').setAttribute('aria-expanded', 'true');
-  $('new-chat').focus();
+  ($('new-chat').disabled ? $('side-close') : $('new-chat')).focus();   // New chat is off while an answer streams.
 }
 
 function closeSide(focus) {
@@ -395,7 +431,7 @@ $('composer').addEventListener('submit', (event) => {
   else send();
 });
 $('prompt').addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !coarse.matches) {
     event.preventDefault();
     if (!page.controller) send();
   }
@@ -405,9 +441,9 @@ $('target').addEventListener('change', updateSend);
 $('refresh').addEventListener('click', async () => {
   $('refresh').disabled = true;
   $('refresh').textContent = 'Checking...';
-  try { await loadState(true); } catch (error) { /* The notice already says what to do. */ }
+  try { await loadState(true, true); } catch (error) { /* The notice already says what to do. */ }
   $('refresh').disabled = false;
-  $('refresh').textContent = 'Check machines again';
+  $('refresh').textContent = 'Check again';
 });
 for (const button of document.querySelectorAll('.choice')) {
   button.addEventListener('click', () => {
@@ -434,8 +470,7 @@ narrow.addEventListener('change', () => closeSide(false));
 window.addEventListener('popstate', () => {
   if (page.controller) {   // Back and Forward cannot be blocked: keep this chat's address and say why.
     history.pushState({s: page.session}, '', page.session === null ? '/' : '/?s=' + page.session);
-    $('busy-note').hidden = false;
-    $('live').textContent = $('busy-note').textContent;
+    say($('side-busy').textContent.replace(/\s+/g, ' '));
     return;
   }
   const id = new URLSearchParams(location.search).get('s');
