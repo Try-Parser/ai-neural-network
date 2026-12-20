@@ -124,9 +124,10 @@ class ChatRunTests(unittest.TestCase):
         self.plan([fc.init_event(), fc.text('a' * 40000), fc.text('b' * 40000), fc.result('long')])
         lines = self.send('write a lot', 'local')
         streamed = ''.join(line['d'] for line in lines if line['t'] == 'text')
-        self.assertEqual((len(streamed), lines[-1]), (chat.MAX_ANSWER, {'t': 'done', 'status': 'ok'}))
+        self.assertEqual((lines[-2], lines[-1]), ({'t': 'text', 'd': chat.CUT_NOTE}, {'t': 'done', 'status': 'ok'}))
+        self.assertEqual(streamed, 'a' * 40000 + 'b' * (chat.MAX_ANSWER - 40000) + chat.CUT_NOTE)   # Live = stored.
         stored = self.rows()[-1]
-        self.assertEqual((stored['status'], stored['text']), ('ok', streamed + chat.CUT_NOTE))
+        self.assertEqual((stored['status'], stored['text']), ('ok', streamed))
 
     def test_two_writers_never_share_a_seq(self):
         sessions = chat.Sessions(self.alice.folder)

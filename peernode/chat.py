@@ -425,6 +425,7 @@ class Handler(BaseHTTPRequestHandler):
             status = 'stopped'
         answer = ''.join(parts)
         if len(answer) >= MAX_ANSWER:
+            emit({'t': 'text', 'd': CUT_NOTE})   # The page shows the note live, as the stored answer has it.
             answer = answer[:MAX_ANSWER] + CUT_NOTE
         try:
             with closing(sessions.connect()) as db:
