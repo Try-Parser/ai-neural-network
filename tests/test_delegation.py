@@ -130,6 +130,18 @@ class DelegationTests(unittest.TestCase):
         self.assertFalse(alive(pid), 'a grandchild of the CLI outlived serve')
         thread.join(30)
 
+    def test_accept_on_clears_a_stored_limit(self):
+        with closing(self.hub.open()) as db:
+            store.mark_limited(db, time.time() + 3600)
+            self.assertEqual(store.own_offer(db, nodes.read_config(self.hub.folder))['state'], 'limited')
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(fixture.cli().main(['--folder', str(self.hub.folder), 'accept', 'on']), 0)
+        self.assertIn('stored usage limit is cleared', out.getvalue())
+        with closing(self.hub.open()) as db:
+            self.assertEqual(store.own_offer(db, nodes.read_config(self.hub.folder))['state'], 'open')
+        self.plan([fc.init_event(), fc.text('back'), fc.result('back')])
+        self.assertEqual(client.prompt(self.alice, 'hub', 'x', lambda chunk: None), 'ok')
+
 
 if __name__ == '__main__':
     unittest.main()

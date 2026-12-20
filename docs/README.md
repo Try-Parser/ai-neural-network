@@ -163,7 +163,8 @@ Setup is terminal-only:
   stopped if Claude Code reports any other tool, a skill, a slash command, a plugin that is not built in or another
   MCP server. On Windows only the native `claude.exe` is accepted (not an npm `claude.cmd` wrapper). A login that comes from an `apiKeyHelper` in your user settings cannot run (user settings are not loaded).
 - A machine is limited after Claude Code reports a usage or spend limit (until the reset it names, else 60 minutes) or
-  after it answered its daily cap (until UTC midnight). A limited or `off` machine refuses prompts at once and keeps
+  after it answered its daily cap (until UTC midnight). `accept on` clears a stored limit (your way out if a limit
+  was read wrongly). A limited or `off` machine refuses prompts at once and keeps
   exchanging and serving knowledge. Each machine tells its direct peers its own state in every exchange (open,
   limited, off; older than 15 minutes reads unknown); Refresh on the page runs one exchange.
 - One assistant run at a time per machine, shared by your page and delegated prompts; 180 s per answer. The host keeps
