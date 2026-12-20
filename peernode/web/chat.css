@@ -65,7 +65,8 @@ h1{flex:1;min-width:0;font-size:16px;font-weight:600;line-height:1.3;overflow:hi
 .btn-danger:hover{background:#991b1b}
 .btn-quiet{min-height:44px;padding:8px 10px;font-size:14px;color:var(--accent);background:none;border-color:transparent}
 .btn-quiet:hover{background:var(--hover)}
-.btn:disabled{cursor:not-allowed;opacity:.6}
+.btn:disabled,.icon-btn:disabled,.session-open:disabled,.session-del:disabled{cursor:not-allowed;opacity:.45}
+.btn:disabled:hover,.icon-btn:disabled:hover,.session-del:disabled:hover{background:none;color:inherit}
 .btn-primary:focus-visible,.btn-danger:focus-visible{box-shadow:0 0 0 2px var(--page)}
 .icon-btn{display:grid;place-items:center;width:44px;height:44px;padding:0;color:var(--ink);background:none;border:0;
   border-radius:10px;cursor:pointer}

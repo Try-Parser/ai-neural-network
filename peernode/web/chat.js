@@ -2,7 +2,6 @@
 'use strict';
 
 const KEY_NAME = 'peer-chat-key';
-const MAX_CONTEXT = 24000;
 const SVG = 'http://www.w3.org/2000/svg';
 const $ = (id) => document.getElementById(id);
 const page = {key: '', state: null, session: null, messages: [], controller: null, lastPrompt: ''};
@@ -99,8 +98,18 @@ function renderTargets() {
   updateSend();
 }
 
+// While an answer streams, chats cannot be opened, started or deleted; the reason shows under the prompt box.
+function lockChats() {
+  const busy = Boolean(page.controller);
+  for (const button of document.querySelectorAll('.session-open, .session-del, #new-chat, #new-chat-top')) {
+    button.disabled = busy;
+  }
+  $('busy-note').hidden = !busy;
+}
+
 function updateSend() {
   const button = $('send');
+  lockChats();
   if (page.controller) {
     button.textContent = 'Stop';
     button.className = 'btn';
@@ -151,6 +160,7 @@ async function loadSessions() {
     remove.setAttribute('aria-label', 'Delete chat ' + item.title);
     remove.append(icon(ICONS.trash));
     remove.addEventListener('click', () => removeSession(item));
+    open.disabled = remove.disabled = Boolean(page.controller);
     row.append(open, remove);
     list.append(row);
   }
@@ -247,12 +257,6 @@ async function choose(id, push) {
   if (id === null && page.state) renderTargets();
 }
 
-function contextChars(prompt) {
-  let total = prompt.length;
-  for (const message of page.messages) total += message.text.length + 24;
-  return Math.min(total, MAX_CONTEXT);
-}
-
 function confirmDialog(title, text, ok, danger) {
   return new Promise((resolve) => {
     const dialog = $('confirm');
@@ -274,6 +278,7 @@ function confirmDialog(title, text, ok, danger) {
 }
 
 async function removeSession(item) {
+  if (page.controller) return;
   if (!await confirmDialog('Delete this chat?', '"' + item.title + '" and its answers are removed from this machine. ' +
     'This cannot be undone.', 'Delete chat', true)) return;
   await api('/api/delete', {session: item.id});
@@ -287,11 +292,9 @@ async function send() {
   if (!text.trim()) return;
   const member = isMember(target);
   const sentBefore = page.messages.some((message) => message.role === 'user' && message.target === target);
-  const earlier = page.messages.filter((message) => message.role === 'user').length;
-  if (member && !sentBefore && !await confirmDialog('Send this chat to ' + target + '?', target + ' is another ' +
-      'machine in your network. Its AI and its owner can read this whole chat' + (earlier ? ', including your ' +
-      earlier + ' earlier prompt' + (earlier > 1 ? 's' : '') + ' and their answers' : '') + ' (about ' +
-      contextChars(text).toLocaleString() + ' characters). Nothing is sent until you choose Send.', 'Send to ' + target)) {
+  if (member && !sentBefore && !await confirmDialog('Send to ' + target + '?', 'This sends your message and this chat ' +
+      'so far (your earlier messages and answers) to ' + target + '. Its AI and its owner can read all of it. Nothing ' +
+      'leaves this machine until you choose Send.', 'Send to ' + target)) {
     return;
   }
   notice('');
@@ -428,6 +431,12 @@ document.addEventListener('keydown', (event) => {
 });
 narrow.addEventListener('change', () => closeSide(false));
 window.addEventListener('popstate', () => {
+  if (page.controller) {   // Back and Forward cannot be blocked: keep this chat's address and say why.
+    history.pushState({s: page.session}, '', page.session === null ? '/' : '/?s=' + page.session);
+    $('busy-note').hidden = false;
+    $('live').textContent = $('busy-note').textContent;
+    return;
+  }
   const id = new URLSearchParams(location.search).get('s');
   choose(id ? Number(id) : null, false);
 });
