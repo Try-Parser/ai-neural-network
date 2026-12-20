@@ -190,6 +190,7 @@ def cmd_serve(args):
     share = member.config.get('share')
     if not share:
         raise PeerError('Run share first: serve listens on the shared address.')
+    assistant.exit_on_stop_signals()   # launchctl bootout and systemctl stop send SIGTERM: the run still stops.
     with lock.single_instance(Path(args.folder) / 'serve.lock'):
         with closing(member.open()):
             pass   # Migrates the store before the slots open it.

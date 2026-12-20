@@ -461,6 +461,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve(folder, port, script, out=print):
+    assistant.exit_on_stop_signals()   # A closed terminal (SIGHUP) or kill (SIGTERM) still runs the finally below.
     server = Server(folder, port, script)
     out('Chat page: http://127.0.0.1:%d/#k=%s\n(Ctrl+C stops it; close the tab when it stops.)' % (
         server.port, server.key), flush=True)

@@ -204,6 +204,21 @@ def kill_tree(process, run=subprocess.run):
 _END = object()   # End of the event stream (a JSON line may decode to None, which is not the end).
 
 
+def exit_on_stop_signals():
+    """POSIX: SIGTERM (a service manager's stop) and SIGHUP (a closed terminal) end the program like Ctrl+C, so its
+    finally blocks stop the run's process tree, which lives in its own session and would outlive the program."""
+    if sys.platform == 'win32' or threading.current_thread() is not threading.main_thread():
+        return
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, _stop_signal)
+
+
+def _stop_signal(number, frame):
+    for other in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(other, signal.SIG_IGN)   # A second signal never cuts the stop short.
+    raise SystemExit(0)
+
+
 class Run:
     """One assistant run. Iterate events() for text chunks; afterwards status is ok|stopped|failed|limited."""
 

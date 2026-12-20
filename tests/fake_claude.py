@@ -2,7 +2,8 @@
 
 `--version` prints FAKE_CLAUDE_VERSION (default 2.1.281). A run reads the plan file named by FAKE_CLAUDE_PLAN:
 {"lines": [event or "fixture:<name>"], "pause": seconds between lines, "hold": seconds before exit,
- "record": path for argv/stdin/env, "grandchild": path where a started grandchild writes its pid}.
+ "record": path for argv/stdin/env, "pid": path for this process's pid, "grandchild": path where a started grandchild
+ writes its pid}.
 """
 import json
 import os
@@ -21,6 +22,8 @@ if plan.get('record'):
     Path(plan['record']).write_text(json.dumps({'argv': sys.argv[1:], 'stdin': prompt, 'cwd': os.getcwd(),
                                                 'env': {k: v for k, v in os.environ.items() if k.startswith(
                                                     ('CLAUDE', 'ENABLE_CLAUDEAI', 'GIT_'))}}), encoding='utf-8')
+if plan.get('pid'):
+    Path(plan['pid']).write_text(str(os.getpid()), encoding='utf-8')
 if plan.get('grandchild'):
     subprocess.Popen([sys.executable, '-c', 'import os,sys,time;open(sys.argv[1],"w").write(str(os.getpid()));'
                       'time.sleep(120)', plan['grandchild']])
