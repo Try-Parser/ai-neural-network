@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -107,8 +108,16 @@ def listen(test_case, member, screen=None, **options):
     listener.bind()
     thread = threading.Thread(target=listener.serve_forever, daemon=True)
     thread.start()
-    test_case.addCleanup(lambda: (listener.stop(), thread.join(5)))
+    test_case.addCleanup(lambda: (listener.stop(), thread.join(5), idle(listener)))
     return listener
+
+
+def idle(listener, seconds=30):
+    """Wait for the slots still working after their answer (the callee verifies statuses after writing it), so the
+    store is closed before the temporary folder is removed (Windows refuses to delete an open file)."""
+    end = time.monotonic() + seconds
+    while listener.busy and time.monotonic() < end:
+        time.sleep(0.05)
 
 
 def seeds(member, *listeners):
