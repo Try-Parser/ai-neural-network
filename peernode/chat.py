@@ -233,6 +233,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(body)
 
+    def send_error(self, code, message=None, explain=None):
+        """The stdlib's own error answers get the page headers too; an unknown method (HEAD included) is 405."""
+        self.close_connection = True
+        if code == 501:
+            return self.refuse()
+        self.answer(code, ('%d %s' % (code, message or '')).strip().encode('ascii', 'replace'))
+
     def json(self, code, value):
         self.answer(code, json.dumps(value, ensure_ascii=True).encode('ascii'), 'application/json')
 
@@ -272,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/sessions':
                 return self.json(200, {'sessions': sessions.listing(db)})
             number = path[len('/api/sessions/'):] if path.startswith('/api/sessions/') else ''
-            if number.isdigit() and sessions.exists(db, int(number)):
+            if number.isascii() and number.isdigit() and sessions.exists(db, int(number)):
                 row = db.execute('SELECT id, title FROM sessions WHERE id=?', (int(number),)).fetchone()
                 machine = Node(self.server.folder).name or 'this machine'
                 messages = [dict(item, label=label(item, machine)) for item in sessions.messages(db, int(number))]
@@ -309,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.checked():
             self.answer(405, b'Method not allowed')
 
-    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = refuse
+    do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = refuse
 
     def state(self):
         member = Node(self.server.folder)

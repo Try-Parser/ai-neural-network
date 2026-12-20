@@ -150,6 +150,25 @@ class ChatRunTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual([row['seq'] for row in self.rows()], list(range(1, 82)))
 
+    def test_head_and_unknown_methods_are_405_with_the_page_headers(self):
+        for method in ('HEAD', 'FOO', 'TRACE'):
+            with self.subTest(method):
+                status, headers, _ = self.call(method, '/')
+                self.assertEqual(status, 405)
+                self.assertIn("default-src 'none'", headers.get('Content-Security-Policy', ''))
+                self.assertEqual((headers.get('Cache-Control'), headers.get('X-Content-Type-Options')),
+                                 ('no-store', 'nosniff'))
+        with closing(socket.create_connection(('127.0.0.1', self.server.port), timeout=10)) as raw:
+            raw.sendall(b'GET /api/sessions/\xb2 HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n%s: %s\r\n\r\n' % (
+                self.server.port, chat.KEY_HEADER.encode(), self.server.key.encode()))
+            answer = b''
+            while True:
+                part = raw.recv(4096)
+                if not part:
+                    break
+                answer += part
+        self.assertTrue(answer.startswith(b'HTTP/1.0 404'), answer[:40])   # '²' is a digit to str.isdigit only.
+
 
 if __name__ == '__main__':
     unittest.main()
