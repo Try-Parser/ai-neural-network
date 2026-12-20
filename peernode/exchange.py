@@ -149,6 +149,21 @@ def parse_prompt_line(line):
     return None
 
 
+def text_pieces(text, limit=MAX_TEXT_LINE):
+    """The text in pieces of at most `limit` bytes as escaped JSON (é and CJK take 6, an emoji 12), so every
+    {"t":"text","d"} line stays under the caller's line limit whatever the script."""
+    pieces, start, size = [], 0, 0
+    for index, char in enumerate(text):
+        cost = 1 if ' ' <= char <= '~' and char not in '"\\' else len(json.dumps(char)) - 2
+        if size + cost > limit:
+            pieces.append(text[start:index])
+            start, size = index, 0
+        size += cost
+    if start < len(text):
+        pieces.append(text[start:])
+    return pieces
+
+
 def wire(row, signed):
     entry = store.entry_of(row)
     if entry is None or row['hidden']:

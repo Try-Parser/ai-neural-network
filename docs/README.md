@@ -215,7 +215,11 @@ and home folder path from answers (`accept on` says so every time). A plan with 
 limit while credits last, so delegated prompts can spend your money up to your spend limit. The host's owner, its
 programs and its assistant provider can read a prompt sent to it. A limit is read only from the documented texts:
 another wording counts as a failed run, an unreadable reset time as 60 minutes; whether a real limit arrives in exactly
-that form is not proven yet. An answer text that itself starts a line with a documented limit text marks the host
-limited. Any program of your user can read `chat.sqlite3`, and the page key while `chat` runs; after `chat` stops,
+that form is not proven yet. Only an error result's own text counts (never a turn-limit error, never a line the model
+streamed), so an answer cannot mark the host limited; a real limit that arrives as a model-written line counts as
+failed. A service stop that ends the node without running its stop code (a Windows task stop) can leave a running
+answer's Claude Code going until it finishes by itself (at most 6 turns); Ctrl+C and a Linux service stop end it.
+When the data folder sits inside a git repository, a run is still told that it runs in one (no branch, status or commit
+text reaches it; probed at 2.1.281). Any program of your user can read `chat.sqlite3`, and the page key while `chat` runs; after `chat` stops,
 another local program can take its port, so close the tab. The restriction rests on Claude Code's flags at 2.1.281;
 the run is stopped when its reported tools, plugins or MCP servers differ.

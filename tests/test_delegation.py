@@ -1,0 +1,135 @@
+"""Delegated prompts end to end through the chat page: escaped sizes, a page closed mid-answer, serve stopping,
+older members without an offer, Refresh and the owner's way out of a stored limit."""
+from contextlib import closing, redirect_stdout
+from http.client import HTTPConnection
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+import claude_fixture as fc
+import peer_fixture as fixture
+from peernode import assistant, chat, client, exchange, node as nodes, server, store
+from test_assistant import alive
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DelegationTests(unittest.TestCase):
+    def setUp(self):
+        self.net = fixture.Network(self)
+        self.hub, self.alice = self.net.member('hub'), self.net.member('alice')
+        patcher = patch.object(assistant, 'command', lambda pinned: fc.FAKE_COMMAND)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.switch(on=True)
+        self.listener = fixture.listen(self, self.hub, fixture.Screenless(), script=ROOT / 'peernode.py')
+        with closing(self.hub.open()) as db:
+            self.hub.append_own(db, 'address', {'host': '127.0.0.1', 'port': self.listener.port, 'mode': 'public'})
+        fixture.deliver(self.hub, self.alice)
+        self.page = chat.Server(self.alice.folder, 0, ROOT / 'peernode.py')
+        threading.Thread(target=self.page.serve_forever, daemon=True).start()
+        self.addCleanup(self.page.server_close)
+        self.addCleanup(self.page.shutdown)
+
+    def switch(self, on=True):
+        config = nodes.read_config(self.hub.folder)
+        config.update(assistant={'kind': 'claude', 'path': 'claude', 'version': '2.1.281'}, accept={'on': on, 'daily': 20})
+        nodes.write_config(self.hub.folder, config)
+
+    def plan(self, lines, **options):
+        environ, record, _ = fc.plan(self, lines, **options)
+        patcher = patch.dict(os.environ, FAKE_CLAUDE_PLAN=environ['FAKE_CLAUDE_PLAN'])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return record
+
+    def headers(self, body=True):
+        found = {'Host': '127.0.0.1:%d' % self.page.port, chat.KEY_HEADER: self.page.key}
+        if body:
+            found.update({'Origin': 'http://127.0.0.1:%d' % self.page.port, 'Content-Type': 'application/json'})
+        return found
+
+    def post(self, path, body):
+        connection = HTTPConnection('127.0.0.1', self.page.port, timeout=60)
+        data = json.dumps(body, ensure_ascii=False).encode('utf-8')   # As the page's JSON.stringify sends it.
+        connection.request('POST', path, body=data, headers=self.headers())
+        response = connection.getresponse()
+        data = response.read()
+        connection.close()
+        return response.status, data
+
+    def stored(self):
+        with closing(self.page.sessions.connect()) as db:
+            return [dict(row) for row in db.execute('SELECT * FROM messages ORDER BY session, seq')]
+
+    def test_escaped_sizes_a_long_e_acute_and_cjk_chat_reaches_the_host_and_a_cjk_answer_arrives_whole(self):
+        answer = '中' * 20000 + 'é' * 3000
+        deltas = [fc.text(answer[start:start + 1000]) for start in range(0, len(answer), 1000)]
+        record = self.plan([fc.init_event()] + deltas + [fc.result('done')])
+        sessions = self.page.sessions
+        with closing(sessions.connect()) as db:
+            session = sessions.start_send(db, None, 'é' * 7000, 'local')
+            sessions.add(db, session, 'assistant', 'local', '漢字' * 3500, 'ok')
+            sessions.add(db, session, 'user', 'hub', 'newest earlier turn ' + 'é' * 6000, None)
+        status, data = self.post('/api/send', {'session': session, 'text': '日本語 ' * 1000, 'target': 'hub'})
+        lines = [json.loads(line) for line in data.splitlines()]
+        self.assertEqual((status, lines[-1]), (200, {'t': 'done', 'status': 'ok'}))
+        self.assertEqual(''.join(line['d'] for line in lines if line['t'] == 'text'), answer)
+        sent = json.loads(record.read_text(encoding='utf-8'))['stdin']
+        self.assertLessEqual(chat.wire_size(sent), chat.MAX_WIRE)
+        self.assertIn('newest earlier turn', sent)   # Newest kept first; the oldest turns did not fit.
+        self.assertNotIn('漢字', sent)
+        self.assertTrue(sent.endswith('New prompt:\n' + '日本語 ' * 1000))
+        too_long = {'session': None, 'text': '😀' * 6000, 'target': 'hub'}   # 12 bytes each as escaped JSON.
+        self.assertEqual(self.post('/api/send', too_long)[0], 400)
+        self.assertEqual(self.post('/api/send', dict(too_long, target='local'))[0], 200)
+
+    def test_a_page_closed_during_a_delegated_answer_is_stored_as_stopped(self):
+        self.plan([fc.init_event(), fc.text('first'), fc.text('x' * 40000), fc.text('y' * 20000), fc.result('z')],
+                  pause=1.5)
+        body = json.dumps({'session': None, 'text': 'tell me', 'target': 'hub'}).encode()
+        raw = socket.create_connection(('127.0.0.1', self.page.port), timeout=30)
+        head = ''.join('%s: %s\r\n' % pair for pair in dict(self.headers(), **{'Content-Length': len(body)}).items())
+        raw.sendall(('POST /api/send HTTP/1.1\r\n' + head + '\r\n').encode() + body)
+        seen = b''
+        while b'"t": "text"' not in seen:
+            part = raw.recv(4096)
+            self.assertTrue(part, 'the page got no answer text')
+            seen += part
+        raw.close()   # The page's Stop.
+        for _ in range(300):
+            answers = [row for row in self.stored() if row['role'] == 'assistant']
+            if answers:
+                break
+            time.sleep(0.1)
+        self.assertEqual([(row['target'], row['status']) for row in answers], [('hub', 'stopped')])
+
+    def test_serve_stopping_ends_a_delegated_run_and_its_children(self):
+        pidfile = Path(tempfile.mkdtemp()) / 'grandchild.pid'
+        self.addCleanup(shutil.rmtree, pidfile.parent, True)
+        self.plan([fc.init_event(), fc.text('one')], hold=60, grandchild=str(pidfile))
+        thread = threading.Thread(target=lambda: client.prompt(self.alice, 'hub', 'long', lambda chunk: None))
+        thread.start()
+        for _ in range(200):
+            if pidfile.exists() and pidfile.read_text().strip():
+                break
+            time.sleep(0.1)
+        pid = int(pidfile.read_text())
+        self.listener.stop()   # Ctrl+C or a stop: serve_forever's finally runs.
+        deadline = time.monotonic() + 10
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertFalse(alive(pid), 'a grandchild of the CLI outlived serve')
+        thread.join(30)
+
+
+if __name__ == '__main__':
+    unittest.main()

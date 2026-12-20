@@ -25,6 +25,7 @@ from .screen import Screen
 CHAT_STORE = 'chat.sqlite3'
 KEY_HEADER = 'X-Peer-Chat-Key'
 MAX_BODY, MAX_PROMPT, MAX_ANSWER, MAX_CONTEXT = 64 * 1024, 8000, 64 * 1024, 24000
+MAX_WIRE = 60 * 1024   # A delegated chat as escaped JSON (é and CJK take 6 bytes), under the host's 64 KiB line.
 MAX_MESSAGES, MAX_SESSIONS, MAX_FILE = 200, 500, 50 * 1024 * 1024
 CONCURRENT = 4
 FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js', 'text/javascript; charset=utf-8'),
@@ -135,17 +136,20 @@ def label(message, machine):
     return 'Answer from %s' % (machine if message['target'] == 'local' else message['target'])
 
 
-def context(messages, prompt, machine):
-    """The new prompt plus earlier turns, newest kept first, at most 24,000 characters, answers labelled."""
+def context(messages, prompt, machine, wire=False):
+    """The new prompt plus earlier turns, newest kept first, at most 24,000 characters, answers labelled; for a member
+    (wire) also at most MAX_WIRE bytes as escaped JSON."""
     tail = 'New prompt:\n' + prompt
     head = 'Earlier in this chat (oldest first; each answer names the machine that wrote it):\n'
     room, kept = MAX_CONTEXT - len(tail) - len(head) - 2, []
+    wire_room = MAX_WIRE - wire_size(tail) - wire_size(head) - 2
     for message in reversed(messages):
         part = '%s: %s\n' % (label(message, machine), message['text'])
-        if len(part) > room:
+        cost = wire_size(part) if wire else 0
+        if len(part) > room or cost > wire_room:
             break
         kept.append(part)
-        room -= len(part)
+        room, wire_room = room - len(part), wire_room - cost
     return (head + ''.join(reversed(kept)) + '\n' + tail) if kept else tail
 
 
@@ -170,6 +174,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, folder, port, script):
         self.folder, self.script, self.key = Path(folder), script, secrets.token_urlsafe(32)
         self.sessions, self.slots = Sessions(folder), threading.BoundedSemaphore(CONCURRENT)
+        self.run = None   # The local run going now (one per machine), ended when this server closes.
         super().__init__((web.HOST, port), Handler, bind_and_activate=False)
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -183,6 +188,13 @@ class Server(ThreadingHTTPServer):
         self.hosts = {'127.0.0.1:%d' % self.port, 'localhost:%d' % self.port}
         with closing(self.sessions.connect()):
             pass
+
+    def server_close(self):
+        """Ctrl+C or a stop: the running assistant (CLI and MCP server) ends with the page, never left behind."""
+        run = self.run
+        if run is not None:
+            run.stop()
+        super().server_close()
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):   # A fifth request at once: 503, never queued.
@@ -351,6 +363,8 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(target, str) or not (target in ('local', 'search') or (
                 NAME.fullmatch(target) and target != member.name)):
             return self.json(400, {'error': 'Pick who answers.'})
+        if target not in ('local', 'search') and wire_size(context([], text, '')) > MAX_WIRE:
+            return self.json(400, {'error': 'This prompt is too long to send to another machine.'})
         with closing(sessions.connect()) as db:
             if session is not None and not sessions.exists(db, session):
                 return self.answer(404, b'Not found')
@@ -366,43 +380,53 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.send_header('Content-Type', 'application/x-ndjson')
         self.end_headers()
-        parts = []
+        parts, gone = [], []
 
         def emit(item):
-            self.wfile.write(json.dumps(item, ensure_ascii=True).encode('ascii') + b'\n')
-            self.wfile.flush()
+            if gone:
+                return
+            try:
+                self.wfile.write(json.dumps(item, ensure_ascii=True).encode('ascii') + b'\n')
+                self.wfile.flush()
+            except OSError:
+                gone.append(True)   # The page went away (its Stop aborts the fetch): the run is stopped.
 
         def on_text(chunk):
             parts.append(chunk)
             emit({'t': 'text', 'd': chunk})
 
-        status, until, role = 'failed', None, 'assistant'
+        def stopped():
+            return bool(gone) or self.gone()
+
+        status, until, role, machine = 'failed', None, 'assistant', member.name or 'this machine'
         try:
             emit({'t': 'session', 'id': session})
-            prompt = context(earlier, text, member.name or 'this machine')
             if target == 'search':
                 role, status = 'search', 'ok'
                 on_text(search_text(tools.Tools(member, lambda: Screen(member.config)).ask_peers(text[:200])[0]))
             elif target == 'local':
-                status, until = self.local(member, prompt, on_text)
+                status, until = self.local(member, context(earlier, text, machine), on_text, stopped)
             else:
-                status = client.prompt(member, target, prompt, on_text, stopped=self.gone)
+                status = client.prompt(member, target, context(earlier, text, machine, wire=True), on_text,
+                                       stopped=stopped)
                 if status == 'limited':
                     with closing(member.open()) as db:
                         until = store.offers(db).get(target, {}).get('until') or None
-        except OSError:
-            status = 'stopped'   # The page went away while the answer streamed.
+        except (OSError, PeerError, sqlite3.Error, store.StoreError):
+            status = 'failed'   # The stream still ends with a done line and the answer row.
+        if gone:
+            status = 'stopped'
         answer = ''.join(parts)
-        if len(answer) > MAX_ANSWER:
+        if len(answer) >= MAX_ANSWER:
             answer = answer[:MAX_ANSWER] + CUT_NOTE
-        with closing(sessions.connect()) as db:
-            sessions.add(db, session, role, target, answer, status)
         try:
-            emit({'t': 'done', 'status': status, **({'until': until} if until else {})})
-        except OSError:
+            with closing(sessions.connect()) as db:
+                sessions.add(db, session, role, target, answer, status)
+        except sqlite3.Error:
             pass
+        emit({'t': 'done', 'status': status, **({'until': until} if until else {})})
 
-    def local(self, member, prompt, on_text):
+    def local(self, member, prompt, on_text, stopped):
         """This machine's Claude Code, one run at a time per machine (shared with delegated prompts)."""
         found = member.config.get('assistant') or {}
         if found.get('kind') != 'claude':
@@ -412,9 +436,17 @@ class Handler(BaseHTTPRequestHandler):
                 return 'busy', None
             run = assistant.Run(assistant.command(found), assistant.mcp_command(self.server.script, member.folder),
                                 member.folder / assistant.RUN_FOLDER, prompt)
-            with closing(run.events(stopped=self.gone)) as chunks:
-                for chunk in chunks:
-                    on_text(chunk)
+            self.server.run, sent = run, 0
+            try:
+                with closing(run.events(stopped=stopped)) as chunks:
+                    for chunk in chunks:
+                        piece = chunk[:MAX_ANSWER - sent]
+                        on_text(piece)
+                        sent += len(piece)
+                        if sent >= MAX_ANSWER:
+                            return 'ok', None   # Cut at 64 KiB like a host's answer; closing the run stops it.
+            finally:
+                self.server.run = None
             if run.status == 'limited' and (member.folder / 'peer.sqlite3').is_file():
                 with closing(member.open()) as db:
                     store.mark_limited(db, run.until)

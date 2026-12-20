@@ -87,6 +87,46 @@ class ChatRunTests(unittest.TestCase):
             self.assertEqual(orphans.fetchone()[0], 0)
         self.assertEqual([(row['session'], row['role']) for row in self.rows()], [(fresh, 'user'), (fresh, 'search')])
 
+    def test_closing_the_page_server_ends_a_running_answer_and_its_children(self):
+        pidfile = Path(tempfile.mkdtemp()) / 'grandchild.pid'
+        self.addCleanup(shutil.rmtree, pidfile.parent, True)
+        self.plan([fc.init_event(), fc.text('one')], hold=60, grandchild=str(pidfile))
+        thread = threading.Thread(target=lambda: self.call('POST', '/api/send', {'session': None, 'text': 'long',
+                                                                                 'target': 'local'}))
+        thread.start()
+        for _ in range(200):
+            if pidfile.exists() and pidfile.read_text().strip():
+                break
+            time.sleep(0.1)
+        pid = int(pidfile.read_text())
+        self.server.server_close()   # What Ctrl+C runs (serve's finally).
+        deadline = time.monotonic() + 10
+        while alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertFalse(alive(pid), 'a grandchild of the CLI outlived the chat page')
+        thread.join(30)
+
+    def test_failures_end_with_a_done_line_and_an_answer_row(self):
+        missing = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, missing, True)
+        with patch.object(assistant, 'command', lambda pinned: [str(missing / 'no-such-claude')]):
+            self.assertEqual(self.send('cannot start', 'local')[-1], {'t': 'done', 'status': 'failed'})
+        with patch.object(chat.client, 'prompt', side_effect=PeerError('not a member yet')):
+            self.assertEqual(self.send('to bob', 'bob')[-1]['status'], 'failed')
+        with patch.object(chat.tools, 'Tools', side_effect=sqlite3.OperationalError('database is locked')):
+            self.assertEqual(self.send('search it', 'search')[-1]['status'], 'failed')
+        answers = [row for row in self.rows() if row['role'] != 'user']
+        self.assertEqual([(row['target'], row['status']) for row in answers],
+                         [('local', 'failed'), ('bob', 'failed'), ('search', 'failed')])
+
+    def test_a_local_answer_over_64_kib_is_cut_like_a_hosts_and_stored_as_cut(self):
+        self.plan([fc.init_event(), fc.text('a' * 40000), fc.text('b' * 40000), fc.result('long')])
+        lines = self.send('write a lot', 'local')
+        streamed = ''.join(line['d'] for line in lines if line['t'] == 'text')
+        self.assertEqual((len(streamed), lines[-1]), (chat.MAX_ANSWER, {'t': 'done', 'status': 'ok'}))
+        stored = self.rows()[-1]
+        self.assertEqual((stored['status'], stored['text']), ('ok', streamed + chat.CUT_NOTE))
+
     def test_two_writers_never_share_a_seq(self):
         sessions = chat.Sessions(self.alice.folder)
         with closing(sessions.connect()) as db:

@@ -84,6 +84,7 @@ class Server:
         self.lock, self.stopping, self.busy = threading.Lock(), False, 0
         self.counts, self.state = {}, {'pid': os.getpid(), 'started': time.time(), 'connections': 0, 'peak_slots': 0}
         self.last_write, self.listener = 0.0, None
+        self.run = None   # The delegated run going now (at most one), ended when serve stops.
 
     def count(self, accepted):
         with self.lock:
@@ -140,7 +141,13 @@ class Server:
                     self.state['peak_slots'] = max(self.state['peak_slots'], self.busy)
                 threading.Thread(target=self.slot, args=(sock, accepted_at), daemon=True).start()
         finally:
+            self.stop_run()   # Ctrl+C or stop: the CLI and its MCP server end with serve, never left behind.
             self.flush(stopped=True)
+
+    def stop_run(self):
+        run = self.run
+        if run is not None:
+            run.stop()
 
     def stop(self):
         self.stopping = True
@@ -226,16 +233,19 @@ class Server:
                                     assistant.mcp_command(self.script, self.node.folder, exchange=False),
                                     self.node.folder / assistant.RUN_FOLDER, text,
                                     deadline=max(0.0, end - time.monotonic()))
-                sent, status = 0, None
-                with closing(run.events(stopped=lambda: caller_gone(tls))) as chunks:
-                    for chunk in chunks:
-                        piece = chunk[:MAX_ANSWER - sent]
-                        for start in range(0, len(piece), exchange.MAX_TEXT_LINE):
-                            send({'t': 'text', 'd': piece[start:start + exchange.MAX_TEXT_LINE]})
-                        sent += len(piece)
-                        if sent >= MAX_ANSWER:
-                            status = 'ok'   # The answer is cut at 64 KiB; the run is stopped.
-                            break
+                sent, status, self.run = 0, None, run
+                try:
+                    with closing(run.events(stopped=lambda: caller_gone(tls))) as chunks:
+                        for chunk in chunks:
+                            piece = chunk[:MAX_ANSWER - sent]
+                            for part in exchange.text_pieces(piece):
+                                send({'t': 'text', 'd': part})
+                            sent += len(piece)
+                            if sent >= MAX_ANSWER:
+                                status = 'ok'   # The answer is cut at 64 KiB; the run is stopped.
+                                break
+                finally:
+                    self.run = None
                 if run.status == 'limited':
                     with closing(store.connect(path)) as db:
                         store.mark_limited(db, run.until)
