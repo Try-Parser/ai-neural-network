@@ -2,13 +2,14 @@
 once joined, pasted text checked and never echoed, the copied commands exact, Create and the owner panel shown only
 where the design allows, the network key never on a listening machine through the page."""
 import json
+import re
 import sys
 import unittest
 from unittest.mock import patch
 
 import peer_fixture as fixture
 from settings_fixture import Page, no_service
-from peernode import identity, node as nodes, settings_page, setup
+from peernode import chat, identity, node as nodes, settings_page, setup
 from peernode.setup import SCRIPT
 
 KEY_TEXT = '-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgunique-marker-7f3a\n-----END PRIVATE KEY-----\n'
@@ -197,6 +198,12 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(fixture.config_of(alice.folder)['accept'], {'on': True, 'daily': 5})
         self.assertEqual(answer['lines'][:3], [setup.LISTEN_NOTE, setup.PAID_CREDITS_WARNING, setup.IDENTITY_WARNING])
+
+    def test_the_page_asks_for_at_most_four_files_at_once_on_load(self):
+        html = (fixture.ROOT / 'peernode' / 'web' / 'chat.html').read_text(encoding='utf-8')
+        loads = len(re.findall(r'<script src=|<link rel="stylesheet"', html))
+        self.assertLessEqual(loads, chat.CONCURRENT)   # A fifth file at once is answered 503 (no queue).
+        self.assertNotIn('settings.js', html)   # Loaded at the first Settings click.
 
     def test_a_passphrase_with_a_control_character_is_refused_before_openssl(self):
         for secret in ('a' * 20 + '\nrest', 'tab\there' * 3, 'x' * 1025):

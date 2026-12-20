@@ -327,6 +327,15 @@ $('new-chat-top').addEventListener('click', startNew);
 $('side-open').addEventListener('click', openSide);
 $('side-close').addEventListener('click', () => closeSide(true));
 $('scrim').addEventListener('click', () => closeSide(true));
+// settings.js loads at the first Settings click, so a page load asks for four files at once (the server has 4 slots).
+$('open-settings').addEventListener('click', function loadSettings() {
+  if (document.querySelector('script[src="settings.js"]')) return;   // Still loading from an earlier click.
+  const script = document.createElement('script');
+  script.src = 'settings.js';
+  script.onload = () => { $('open-settings').removeEventListener('click', loadSettings); showSettings(); };
+  script.onerror = () => { script.remove(); notice('Settings could not be loaded; press Settings again.'); };
+  document.head.append(script);
+});
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && $('side').classList.contains('open')) closeSide(true);
 });

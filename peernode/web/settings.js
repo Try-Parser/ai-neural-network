@@ -1,6 +1,6 @@
 // Settings view of the chat page (section 20). Text goes in with textContent only; no polling (Refresh reads again).
 // There is no passphrase field: the network key's steps show one command to run in a terminal. Uses api(), $ and
-// openSide/closeSide from chat.js.
+// openSide/closeSide from chat.js, which loads this file at the first Settings click and then calls showSettings.
 'use strict';
 
 const set = {state: null, out: {}, busy: false};
