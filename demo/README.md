@@ -1,3 +1,5 @@
+The `claude` in this demo is a stand-in model for screenshots (it prints recorded answers), not a working assistant.
+
 # Peer network demo (Docker, DEMO ONLY)
 
 Four peer nodes on one Docker network, walked through the whole story: each container installs the node from the

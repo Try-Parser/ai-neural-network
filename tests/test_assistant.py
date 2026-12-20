@@ -268,5 +268,69 @@ class ConnectorTests(unittest.TestCase):
                          str(folder / 'claude.exe'))
 
 
+
+LOCKED_ONLY = ('--restricted', '--strict-mcp-config', '--tools', '--allowedTools', '--permission-mode',
+               '--permission-prompts', '--disable-slash-commands', '--settings', '--system-prompt', '--max-turns')
+
+
+class OwnRunTests(unittest.TestCase):
+    """The owner's own prompts (section 18.3a): his Claude Code as he runs it; delegated prompts keep Run."""
+
+    def own_plan(self, lines, environ_changes=None, **options):
+        environ, record, folder = fc.plan(self, lines, **options)
+        environ.update(environ_changes or {})
+        home = folder / 'home'
+        home.mkdir()
+        run = assistant.OwnRun(fc.FAKE_COMMAND, ['mcp-cmd', '--chat'], 'PROMPT', environ=environ, home=home)
+        chunks = list(run.events())
+        return run, chunks, record, home
+
+    def test_own_argument_list_is_the_owners_claude_code_plus_the_peer_node_search(self):
+        expected = ['claude', '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+                    '--no-session-persistence', '--mcp-config',
+                    '{"mcpServers": {"peer-node": {"command": "py", "args": ["-I", "mcp", "--chat"]}}}',
+                    '--append-system-prompt', assistant.OWN_SYSTEM_PROMPT]
+        self.assertEqual(assistant.owner_argv(['claude'], ['py', '-I', 'mcp', '--chat']), expected)
+        self.assertFalse(set(LOCKED_ONLY) & set(expected))
+        self.assertTrue(set(LOCKED_ONLY) <= set(assistant.argv(['claude'], ['py'])))   # The locked list is unchanged.
+
+    def test_own_run_uses_the_home_folder_the_long_deadline_and_the_owners_environment(self):
+        default = assistant.OwnRun(['claude'], ['m'], 'p')
+        self.assertEqual((default.folder, default.deadline), (str(Path.home()), 600.0))
+        self.assertEqual(assistant.OWN_DEADLINE, 600.0)
+        self.assertEqual(assistant.Run(['claude'], ['m'], 'x', 'p').deadline, 180.0)
+        run, chunks, record, home = self.own_plan(
+            ['fixture:claude-2.1.281-text.jsonl'],
+            {'CLAUDE_CODE_RETRY_WATCHDOG': '1', 'CLAUDE_CODE_RETRY_WATCHDOG_MAX_MS': '9', 'GIT_DIR': '/repo/.git'})
+        seen = json.loads(record.read_text(encoding='utf-8'))
+        self.assertEqual((run.status, chunks, seen['stdin']), ('ok', ['ok'], 'PROMPT'))
+        self.assertEqual(Path(seen['cwd']).resolve(), home.resolve())
+        self.assertFalse(set(LOCKED_ONLY) & set(seen['argv']))
+        self.assertFalse([name for name in seen['env'] if name.startswith('CLAUDE_CODE_RETRY_WATCHDOG')])
+        self.assertFalse(set(assistant.RUN_ENV) & set(seen['env']))
+        self.assertEqual(seen['env']['GIT_DIR'], '/repo/.git')
+        self.assertNotIn('GIT_CEILING_DIRECTORIES', seen['env'])
+
+    def test_own_run_streams_whatever_tools_plugins_and_servers_the_owner_has(self):
+        owners = fc.init_event(tools=['Bash', 'Read', 'mcp__peer-node__ask_peers', 'mcp__other__x'],
+                               plugins=[{'name': 'x', 'path': '/p', 'source': 'x@shop'}],
+                               mcp_servers=[{'name': 'peer-node'}, {'name': 'other'}],
+                               skills=['deploy'], slash_commands=['/deploy'])
+        self.assertFalse(assistant.init_ok(owners))   # The locked run would stop here.
+        run, chunks, _, _ = self.own_plan([owners, fc.text('one '), fc.text('two'), fc.result('one two')])
+        self.assertEqual((run.status, chunks), ('ok', ['one ', 'two']))
+        run, chunks, _, _ = self.own_plan([fc.text('no init event'), fc.result('no init event')])
+        self.assertEqual((run.status, chunks), ('ok', ['no init event']))
+
+    def test_own_run_limits_and_failures_are_read_as_for_a_locked_run(self):
+        run, chunks, _, _ = self.own_plan([fc.init_event(), fc.result(SESSION + '3pm', error=True)])
+        self.assertEqual((run.status, chunks), ('limited', []))
+        self.assertIsNotNone(run.until)
+        run, _, _, _ = self.own_plan([fc.init_event(), fc.text(SESSION + '3pm'), fc.result(SESSION + '3pm',
+                                                                                         error=True)])
+        self.assertEqual(run.status, 'failed')   # The model's own words are never a limit.
+        run, _, _, _ = self.own_plan([fc.init_event(), fc.text('partial')])
+        self.assertEqual(run.status, 'failed')   # No result event.
+
 if __name__ == '__main__':
     unittest.main()

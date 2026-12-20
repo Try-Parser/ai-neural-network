@@ -53,10 +53,16 @@ class PromptTests(unittest.TestCase):
     def test_answer_streams_in_order_and_the_host_offer_is_recorded(self):
         record = self.plan([fc.init_event(), fc.text('Use '), fc.text('small steps.'), fc.result('Use small steps.')])
         self.start()
-        self.assertEqual(self.prompt(), ('ok', ['Use ', 'small steps.']))
+        with patch.object(assistant, 'OwnRun', side_effect=AssertionError('a delegated prompt got the open run')):
+            self.assertEqual(self.prompt(), ('ok', ['Use ', 'small steps.']))
         seen = json.loads(record.read_text(encoding='utf-8'))
         self.assertEqual(seen['stdin'], SECRET)
         self.assertEqual(seen['argv'][seen['argv'].index('--mcp-config') + 1].count('--no-exchange'), 1)
+        self.assertEqual(seen['argv'], assistant.argv(
+            [], assistant.mcp_command(ROOT / 'peernode.py', self.hub.folder, exchange=False)))   # The locked list.
+        self.assertEqual((seen['env']['CLAUDE_CODE_DISABLE_CLAUDE_MDS'], seen['env']['ENABLE_CLAUDEAI_MCP_SERVERS']),
+                         ('1', 'false'))
+        self.assertTrue(seen['cwd'].endswith(assistant.RUN_FOLDER))
         with closing(self.alice.open()) as db:
             self.assertEqual(store.offers(db)['hub']['state'], 'open')
         with closing(self.hub.open()) as db:

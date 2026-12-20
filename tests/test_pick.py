@@ -89,7 +89,7 @@ class PickTests(unittest.TestCase):
         with closing(self.alice.open()) as db:
             store.mark_limited(db, time.time() + 3600)
         self.plays = [(['from a member'], 'ok')]
-        with patch.object(assistant, 'Run', side_effect=AssertionError('a limited machine started a run')):
+        with patch.object(assistant, 'OwnRun', side_effect=AssertionError('a limited machine started a run')):
             lines = self.send()
         self.assertEqual(lines[1], {'t': 'machine', 'name': self.calls[0]})
         self.assertEqual(self.answer_row(), {'role': 'assistant', 'target': self.calls[0], 'text': 'from a member',
