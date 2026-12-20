@@ -158,8 +158,9 @@ Setup is terminal-only:
   says otherwise); `accept off` stops it. Only a listening (`share`) machine can receive prompts. `serve` reads the
   switch at each prompt, so no restart is needed.
 - A run uses `--restricted`, no built-in tool, no user or project settings, hooks, CLAUDE.md or memory, and no other
-  MCP server; the run is stopped if Claude Code reports any other tool, a plugin that is not built in or another MCP
-  server. A login that comes from an `apiKeyHelper` in your user settings cannot run (user settings are not loaded).
+  MCP server, no git instructions or git status (git looks for no repository at or above the data folder); the run is
+  stopped if Claude Code reports any other tool, a skill, a slash command, a plugin that is not built in or another
+  MCP server. On Windows only the native `claude.exe` is accepted (not an npm `claude.cmd` wrapper). A login that comes from an `apiKeyHelper` in your user settings cannot run (user settings are not loaded).
 - A machine is limited after Claude Code reports a usage or spend limit (until the reset it names, else 60 minutes) or
   after it answered its daily cap (until UTC midnight). A limited or `off` machine refuses prompts at once and keeps
   exchanging and serving knowledge. Each machine tells its direct peers its own state in every exchange (open,

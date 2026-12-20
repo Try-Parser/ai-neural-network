@@ -45,7 +45,8 @@ class ConnectorTests(unittest.TestCase):
                     '{"mcpServers": {"peer-node": {"command": "py", "args": ["-I", "mcp", "--chat"]}}}', '--tools', '',
                     '--allowedTools', 'mcp__peer-node__ask_peers', '--permission-mode', 'dontAsk',
                     '--permission-prompts', 'none', '--disable-slash-commands', '--restricted', '--settings',
-                    '{"disableAllHooks": true, "claudeMdExcludes": ["**"], "autoMemoryEnabled": false}',
+                    '{"disableAllHooks": true, "claudeMdExcludes": ["**"], "autoMemoryEnabled": false, '
+                    '"includeGitInstructions": false}',
                     '--system-prompt', assistant.SYSTEM_PROMPT, '--max-turns', '6']
         self.assertEqual(assistant.argv(['claude'], ['py', '-I', 'mcp', '--chat']), expected)
         run, chunks, record = self.run_plan(['fixture:claude-2.1.281-text.jsonl'], prompt='SECRET-PROMPT-TEXT')
@@ -68,6 +69,16 @@ class ConnectorTests(unittest.TestCase):
         self.assertNotIn('CLAUDE_CODE_RETRY_WATCHDOG', seen)
         self.assertEqual(seen['CLAUDE_CODE_DISABLE_CLAUDE_MDS'], '1')
 
+    def test_git_context_is_switched_off_and_git_stops_at_the_data_folder(self):
+        self.assertIs(assistant.SETTINGS['includeGitInstructions'], False)
+        environ, record, folder = fc.plan(self, ['fixture:claude-2.1.281-text.jsonl'])
+        environ.update(GIT_DIR='/elsewhere/.git', GIT_WORK_TREE='/elsewhere')
+        list(assistant.Run(fc.FAKE_COMMAND, ['m'], folder / 'run', 'p', environ=environ).events())
+        seen = json.loads(record.read_text(encoding='utf-8'))['env']
+        self.assertEqual(seen['CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS'], '1')
+        self.assertEqual(Path(seen['GIT_CEILING_DIRECTORIES']).resolve(), folder.resolve())
+        self.assertFalse({'GIT_DIR', 'GIT_WORK_TREE'} & set(seen))
+
     def test_recorded_tool_run_streams_text_deltas_in_order(self):
         events = fc.recorded('claude-2.1.281-tool.jsonl')
         expected = [e['event']['delta']['text'] for e in events if e.get('type') == 'stream_event'
@@ -79,7 +90,9 @@ class ConnectorTests(unittest.TestCase):
         bad = {'tools': {'tools': ['mcp__peer-node__ask_peers', 'Read']},
                'missing': {'tools': []},
                'plugin': {'plugins': fc.init_event()['plugins'] + [{'name': 'x', 'path': '/p', 'source': 'x@shop'}]},
-               'server': {'mcp_servers': [{'name': 'peer-node'}, {'name': 'other'}]}}
+               'server': {'mcp_servers': [{'name': 'peer-node'}, {'name': 'other'}]},
+               'skill': {'skills': ['deploy']}, 'command': {'slash_commands': ['/deploy']},
+               'no skills field': {'skills': None}}
         for name, change in bad.items():
             with self.subTest(name):
                 run, chunks, _ = self.run_plan([fc.init_event(**change), fc.text('leak'), fc.result('leak')])
@@ -157,15 +170,44 @@ class ConnectorTests(unittest.TestCase):
     def test_pin_refuses_an_older_cli_and_records_path_and_version(self):
         old = Mock(return_value=Mock(stdout='2.1.200 (Claude Code)\n'))
         with self.assertRaises(assistant.AssistantError) as caught:
-            assistant.pin(find=lambda name: '/opt/claude', run=old)
+            assistant.pin(find=lambda name: '/opt/claude', run=old, platform='linux')
         self.assertIn('2.1.200', str(caught.exception))
         self.assertIn('2.1.281', str(caught.exception))
         current = Mock(return_value=Mock(stdout='2.1.281 (Claude Code)'))
-        good = assistant.pin(find=lambda name: '/opt/claude', run=current)
+        good = assistant.pin(find=lambda name: '/opt/claude', run=current, platform='linux')
         self.assertEqual((good['kind'], good['version']), ('claude', '2.1.281'))
         self.assertTrue(os.path.isabs(good['path']))
         with self.assertRaises(assistant.AssistantError):
             assistant.pin(find=lambda name: None)
+
+    def test_windows_pin_takes_only_the_native_exe_and_never_the_current_folder(self):
+        current = Mock(return_value=Mock(stdout='2.1.281 (Claude Code)'))
+        for wrapper in ('claude.cmd', 'claude.bat', 'claude.ps1', 'claude'):
+            with self.subTest(wrapper), self.assertRaises(assistant.AssistantError) as caught:
+                assistant.pin(find=lambda name: os.path.join(tempfile.gettempdir(), wrapper), run=current,
+                              platform='win32')
+            self.assertIn('install the native build', str(caught.exception))
+        found = assistant.pin(find=lambda name: os.path.join(tempfile.gettempdir(), 'claude.exe'), run=current,
+                              platform='win32')
+        self.assertTrue(found['path'].endswith('claude.exe'))
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / 'claude.exe').write_text('x')
+        (folder / 'claude').write_text('x')
+        (folder / 'claude').chmod(0o755)
+        empty = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, empty, True)
+        before = os.getcwd()
+        os.chdir(folder)   # A claude in the current folder (where Windows' own lookup looks first) is never taken.
+        try:
+            for path in ('', '.', 'relative' + os.sep + 'bin', str(empty)):
+                for platform in ('win32', 'linux'):
+                    with self.subTest(path=path, platform=platform):
+                        self.assertIsNone(assistant.find_claude(environ={'PATH': path}, platform=platform))
+        finally:
+            os.chdir(before)
+        self.assertEqual(assistant.find_claude(environ={'PATH': str(folder)}, platform='win32'),
+                         str(folder / 'claude.exe'))
 
 
 if __name__ == '__main__':
