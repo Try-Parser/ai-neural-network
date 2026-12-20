@@ -172,11 +172,16 @@ class Tools:
         info = params.get('clientInfo') if isinstance(params, dict) else None
         try:
             self.session = sessions.Registration(self.node.folder, os.getcwd(),
-                                                 info.get('name') if isinstance(info, dict) else None, self.screen())
+                                                 info.get('name') if isinstance(info, dict) else None, screen)
         except (OSError, PeerError):
             self.session = None   # Runs unlisted.
 
     def close(self):
+        try:
+            screen = self.screen()
+            screen.publish_ready()   # The folder name is screened only with a readable forbidden-terms file.
+        except PeerError:
+            screen = sessions.UNSCREENED   # Still listed, with the folder as `-`.
         if self.session is not None:
             self.session.close()
 

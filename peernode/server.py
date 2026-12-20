@@ -224,7 +224,7 @@ class Server:
         if not self.prompt_slot.acquire(blocking=False):
             return done('busy')   # At most one of the 4 slots is ever a prompt.
         try:
-            with lock.try_hold(self.node.folder / assistant.RUN_LOCK) as held:
+            with lock.try_hold(self.node.folder / assistant.RUN_LOCK, tries=3) as held:
                 if not held:
                     return done('busy')
                 with closing(store.connect(path)) as db:

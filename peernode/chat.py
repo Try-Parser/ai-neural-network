@@ -459,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
         found = member.config.get('assistant') or {}
         if found.get('kind') != 'claude':
             return 'off', None
-        with lock.try_hold(member.folder / assistant.RUN_LOCK) as held:
+        with lock.try_hold(member.folder / assistant.RUN_LOCK, tries=3) as held:
             if not held:
                 return 'busy', None
             run = assistant.OwnRun(assistant.command(found), assistant.mcp_command(

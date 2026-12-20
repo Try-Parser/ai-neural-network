@@ -1,5 +1,6 @@
 """Locks in the peer folder: serve's single instance (retry once after 1 s, then exit naming the holder) and the
-one assistant run per machine shared by the chat page and delegated prompts (never waits: busy at once).
+one assistant run per machine shared by the chat page and delegated prompts (busy after 3 tries 100 ms apart, which
+outlast the status maker's brief probe of the same lock).
 """
 from contextlib import contextmanager
 import os
@@ -49,11 +50,18 @@ def single_instance(path, retry_after=1.0):
 
 
 @contextmanager
-def try_hold(path):
-    """Yields True while this process holds the lock, False at once when another holder has it."""
+def try_hold(path, tries=0, pause=0.1):
+    """Yields True while this process holds the lock, False when another holder has it after `tries` more tries
+    `pause` seconds apart (is_held probes take the lock for a moment)."""
     handle = open(path, 'a+b')
     try:
-        yield _try_lock(handle)
+        held = _try_lock(handle)
+        for _ in range(tries):
+            if held:
+                break
+            time.sleep(pause)
+            held = _try_lock(handle)
+        yield held
     finally:
         handle.close()
 

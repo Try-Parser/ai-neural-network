@@ -10,9 +10,11 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import peer_fixture as fixture
 from peernode import lock, sessions, tools
+from peernode.crypto import PeerError
 from peernode.screen import Screen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,6 +147,98 @@ class RegistrationTests(unittest.TestCase):
         self.assertTrue(list(folder.iterdir()))
         self.assertEqual(sessions.listed(self.alice.folder, now=time.time() + 11), [])
         self.assertEqual(list(folder.iterdir()), [])
+
+
+    def test_a_lock_file_deleted_and_made_again_before_the_lock_is_taken_is_opened_again(self):
+        folder = self.alice.folder / sessions.SESSIONS
+        folder.mkdir()
+        path, real, calls = folder / ('%d.lock' % os.getpid()), lock._try_lock, []
+
+        def raced(handle):   # The status maker deletes the old file; another opener makes a new one meanwhile.
+            calls.append(1)
+            if len(calls) == 1:
+                os.unlink(path)
+                path.write_bytes(b'')
+            return real(handle)
+
+        if os.name == 'nt':
+            self.skipTest('Windows refuses to delete an open file')
+        with patch.object(lock, '_try_lock', raced):
+            registration = sessions.Registration(self.alice.folder, self.work, 'claude-code')
+        self.addCleanup(registration.close)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(registration.listed and lock.is_held(path))   # The lock is on the file that is there now.
+
+    def test_the_row_replace_is_tried_again_and_a_failed_one_leaves_no_temporary_file(self):
+        folder, real, calls = self.alice.folder / sessions.SESSIONS, os.replace, []
+
+        def busy(source, target):   # A reader holding the row open on Windows.
+            calls.append(1)
+            if len(calls) < 3:
+                raise PermissionError('in use')
+            return real(source, target)
+
+        with patch.object(sessions.os, 'replace', busy):
+            registration = sessions.Registration(self.alice.folder, self.work, 'claude-code')
+        self.addCleanup(registration.close)
+        self.assertEqual((len(calls), [row['folder'] for row in sessions.listed(self.alice.folder)]),
+                         (3, ['peer-node']))
+        registration.close()
+        with patch.object(sessions.os, 'replace', side_effect=PermissionError('in use')):
+            with self.assertRaises(OSError):
+                sessions.Registration(self.alice.folder, self.work, 'claude-code')
+        self.assertEqual(list(folder.iterdir()), [])   # No .tmp, no row, the lock let go.
+
+    def test_temporary_rows_older_than_10_seconds_are_deleted(self):
+        folder = self.alice.folder / sessions.SESSIONS
+        folder.mkdir()
+        old, fresh = folder / '111.tmp', folder / '222.tmp'
+        for path in (old, fresh):
+            path.write_text('{}')
+        os.utime(old, (time.time() - 30, time.time() - 30))
+        (folder / 'notes.tmp').write_text('{}')
+        os.utime(folder / 'notes.tmp', (time.time() - 30, time.time() - 30))
+        self.assertEqual(sessions.listed(self.alice.folder), [])
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ['222.tmp', 'notes.tmp'])
+
+    def test_without_a_forbidden_terms_file_the_session_is_listed_with_the_folder_as_a_dash(self):
+        cwd = os.getcwd()
+        os.chdir(str(self.work))
+        self.addCleanup(os.chdir, cwd)
+
+        def failing():
+            raise PeerError('no screen')
+
+        for factory in (lambda: Screen({'forbidden_terms': None}), failing):
+            server = tools.Tools(self.alice, factory, register=True)
+            server.start_session({'clientInfo': {'name': 'claude-code'}})
+            self.assertEqual([(row['folder'], row['client']) for row in sessions.listed(self.alice.folder)],
+                             [('-', 'claude-code')])
+            server.close()
+
+
+class LockTests(unittest.TestCase):
+    def test_the_run_lock_tries_again_past_the_status_makers_probe(self):
+        path = Path(tempfile.mkdtemp()) / 'run.lock'
+        self.addCleanup(lambda: path.unlink() or path.parent.rmdir())
+        path.write_bytes(b'')
+        stop = threading.Event()
+
+        def prober():   # The status maker reads `busy` while a run starts.
+            while not stop.is_set():
+                lock.is_held(path)
+
+        thread = threading.Thread(target=prober)
+        thread.start()
+        busy = 0
+        try:
+            for _ in range(200):
+                with lock.try_hold(path, tries=3) as held:
+                    busy += not held
+        finally:
+            stop.set()
+            thread.join()
+        self.assertEqual(busy, 0)
 
 
 if __name__ == '__main__':
