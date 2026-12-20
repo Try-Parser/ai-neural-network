@@ -13,7 +13,12 @@ def pipe(source, target):
     except OSError:
         pass
     finally:
-        source.close(), target.close()
+        for end in (source, target):   # shutdown sends the close at once, even while the other thread reads.
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            end.close()
 
 
 listener = socket.create_server((socket.gethostbyname(socket.gethostname()), PORT))
