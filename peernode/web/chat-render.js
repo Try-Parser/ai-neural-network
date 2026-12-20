@@ -1,5 +1,6 @@
 // Peer chat page, drawing: messages, the caption naming the machine that answered, and the failure line.
-// Text goes in with textContent only, never as markup; icons are fixed strings from this file, never page data.
+// Text goes in with textContent only, never as markup (answers through renderMarkdown in chat-md.js, which builds nodes
+// the same way); icons are fixed strings from this file, never page data.
 'use strict';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -64,8 +65,8 @@ function article(message, here) {
   const node = document.createElement('article');
   const text = document.createElement('div');
   text.className = 'msg-text';
-  text.textContent = message.text;
-  if (message.role === 'user') {
+  if (message.role === 'user') {   // What you typed stays as typed.
+    text.textContent = message.text;
     node.className = 'msg msg-user';
     const label = document.createElement('h3');
     label.className = 'sr-only';
@@ -74,6 +75,8 @@ function article(message, here) {
     return node;
   }
   node.className = 'msg ' + (message.role === 'search' ? 'msg-search' : 'msg-ai');
+  text.classList.add('md');   // Answers and the search card are drawn as Markdown.
+  renderMarkdown(text, message.text);
   const label = document.createElement('h3');
   label.className = 'sr-only';
   label.textContent = 'Answer';

@@ -30,6 +30,7 @@ MAX_MESSAGES, MAX_SESSIONS, MAX_FILE = 200, 500, 50 * 1024 * 1024
 CONCURRENT = 4
 FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js', 'text/javascript; charset=utf-8'),
          '/chat-render.js': ('chat-render.js', 'text/javascript; charset=utf-8'),
+         '/chat-md.js': ('chat-md.js', 'text/javascript; charset=utf-8'),
          '/chat.css': ('chat.css', 'text/css; charset=utf-8')}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
@@ -480,12 +481,14 @@ class Handler(BaseHTTPRequestHandler):
             return run.status, run.until
 
 
-def serve(folder, port, script, out=print):
+def serve(folder, port, script, out=print, open_page=False):
     assistant.exit_on_stop_signals()   # A closed terminal (SIGHUP) or kill (SIGTERM) still runs the finally below.
     server = Server(folder, port, script)
-    out('Chat page: http://127.0.0.1:%d/#k=%s\n(Ctrl+C stops it; close the tab when it stops.)' % (
-        server.port, server.key), flush=True)
+    address = 'http://127.0.0.1:%d/#k=%s' % (server.port, server.key)
+    out('Chat page: %s\n(Ctrl+C stops it; close the tab when it stops.)' % address, flush=True)
     try:
+        if open_page:   # The socket already listens; the key goes only to the browser, never to a file or log.
+            web.open_in_browser(address, out)
         server.serve_forever(poll_interval=5)   # The stdlib loop wakes every 5 s to see a stop request.
     except KeyboardInterrupt:
         pass
