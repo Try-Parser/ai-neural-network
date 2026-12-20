@@ -19,7 +19,9 @@
      "name": "peer-node",
      "status": "connected"
     }
-   ]
+   ],
+   "skills": [],
+   "slash_commands": []
   },
   {
    "type": "result",

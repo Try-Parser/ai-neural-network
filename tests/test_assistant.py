@@ -104,6 +104,16 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual((run.status, chunks), ('ok', ['fine']))
         self.assertEqual(len(fc.init_event()['plugins']), 3)   # The three built-ins seen at 2.1.281 pass.
 
+    def test_every_demo_plan_passes_the_init_check(self):   # A demo plan that fails it ends every demo run failed.
+        plans = sorted((peer_fixture.ROOT / 'demo' / 'plans').glob('*.json'))
+        self.assertTrue(plans)
+        for path in plans:
+            with self.subTest(path.name):
+                lines = json.loads(path.read_text(encoding='utf-8'))['lines']
+                inits = [line for line in lines if line.get('type') == 'system' and line.get('subtype') == 'init']
+                self.assertEqual(len(inits), 1)
+                self.assertTrue(assistant.init_ok(inits[0]))
+
     def test_limit_texts_and_reset_times(self):
         now = fc.at(2026, 12, 20, 10)   # A Sunday, local time.
         for kind in ('session', 'weekly', 'Opus', 'Sonnet'):
