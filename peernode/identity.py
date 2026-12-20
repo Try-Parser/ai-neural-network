@@ -19,6 +19,10 @@ MEMBER_EXTENSIONS = ('[v3]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critica
 MIN_PASSPHRASE = 12
 
 
+class NotInitialized(PeerError):
+    """No OpenSSL pinned yet: init has not run on this machine."""
+
+
 def default_folder():
     return Path.home() / '.peer-node'
 
@@ -202,5 +206,5 @@ def join(folder, tool, crt_path, network_path, expected):
 def openssl_for(folder, config):
     pinned = config.get('openssl', {}).get('path')
     if not pinned:
-        raise PeerError('Run init first.')
+        raise NotInitialized('Run init first.')
     return OpenSSL(pinned, folder)

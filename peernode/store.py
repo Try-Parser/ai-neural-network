@@ -52,7 +52,11 @@ def connect(path, readonly=False, busy=5.0):
         db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=busy, isolation_level=None)
     else:
         db = sqlite3.connect(path, timeout=busy, isolation_level=None)
-        db.execute('PRAGMA journal_mode=WAL')
+        try:
+            db.execute('PRAGMA journal_mode=WAL')
+        except sqlite3.Error:   # Not a database: the handle is closed, so the file can still be moved or removed.
+            db.close()
+            raise
     db.row_factory = sqlite3.Row
     return db
 

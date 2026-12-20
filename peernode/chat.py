@@ -19,12 +19,14 @@ import time
 
 from . import assistant, client, lock, pick, settings_page, store, tools, web
 from .crypto import PeerError
+from .identity import NotInitialized
 from .node import Node, read_config
 from .screen import Screen
 
 CHAT_STORE = 'chat.sqlite3'
 KEY_HEADER = 'X-Peer-Chat-Key'
 MAX_BODY, MAX_PROMPT, MAX_ANSWER, MAX_CONTEXT = 64 * 1024, 8000, 64 * 1024, 24000
+INIT_FIRST = 'Run init first (Settings).'
 MAX_WIRE = 60 * 1024   # A delegated chat as escaped JSON (é and CJK take 6 bytes), under the host's 64 KiB line.
 MAX_MESSAGES, MAX_SESSIONS, MAX_FILE = 200, 500, 50 * 1024 * 1024
 CONCURRENT = 4
@@ -349,7 +351,10 @@ class Handler(BaseHTTPRequestHandler):
         if (session is not None and (not isinstance(session, int) or isinstance(session, bool))) or set(body) - {
                 'session', 'text'} or not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT:
             return self.json(400, {'error': 'A prompt is 1 to 8,000 characters.'})
-        member, sessions = Node(self.server.folder), self.server.sessions
+        try:
+            member, sessions = Node(self.server.folder), self.server.sessions
+        except PeerError as error:   # No key yet, or an unreadable config.json: nothing is stored or sent.
+            return self.json(400, {'error': INIT_FIRST if isinstance(error, NotInitialized) else str(error)})
         if session is not None and session_id(session) is None:
             return self.answer(404, b'Not found')
         try:

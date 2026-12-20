@@ -109,6 +109,25 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertIn('Signed %s (fingerprint %s)' % (self.net.owner / 'alice.crt', new['fingerprint']), out + err)
         self.assertIn('Already revoked with after_seq 0', err)
 
+    def test_a_send_on_a_machine_with_no_key_answers_run_init_first(self):
+        page = Page(self, self.net.base / 'fresh')
+        status, data = page.request('/api/send', {'text': 'hello'})
+        self.assertEqual((status, json.loads(data)['error']), (400, chat.INIT_FIRST))
+        self.assertEqual(json.loads(page.request('/api/sessions')[1])['sessions'], [])
+
+    def test_one_change_at_a_time(self):
+        folder = self.net.member('erin').folder
+        page = Page(self, folder)
+        self.assertTrue(settings_page.WRITES.acquire(blocking=False))
+        try:
+            status, answer = page.post('seeds', {'action': 'add', 'seed': '203.0.113.7:7700'})
+        finally:
+            settings_page.WRITES.release()
+        self.assertEqual(status, 409)
+        self.assertIn('still running', answer['error'])
+        self.assertEqual(fixture.config_of(folder)['seeds'], [])
+        self.assertEqual(page.post('seeds', {'action': 'add', 'seed': '203.0.113.7:7700'})[0], 200)
+
 
 
 if __name__ == '__main__':
