@@ -182,6 +182,10 @@ def join(folder, tool, crt_path, network_path, expected):
     network_pem = Path(network_path).read_text(encoding='ascii')
     if cert_fingerprint(network_pem) != normal_fingerprint(expected):
         raise PeerError('network.crt does not match the fingerprint the network owner gave.')
+    owner = (folder / NETWORK_KEY).exists()
+    if owner and (not (folder / NETWORK_CRT).is_file()
+                  or cert_fingerprint((folder / NETWORK_CRT).read_text(encoding='ascii')) != cert_fingerprint(network_pem)):
+        raise PeerError('This machine holds a network key: it joins only that network (its own network.crt).')
     pem = Path(crt_path).read_text(encoding='ascii')
     fields = tool.check_cert(network_pem, pem)
     key = folder / (NODE_KEY + '.next') if (folder / (NODE_KEY + '.next')).exists() else folder / NODE_KEY
@@ -189,7 +193,7 @@ def join(folder, tool, crt_path, network_path, expected):
         raise PeerError('The certificate does not belong to this machine\'s key.')
     if key != folder / NODE_KEY:
         os.replace(key, folder / NODE_KEY)
-    if Path(network_path).resolve() != (folder / NETWORK_CRT).resolve():
+    if not owner and Path(network_path).resolve() != (folder / NETWORK_CRT).resolve():   # Never over its own.
         shutil.copyfile(network_path, folder / NETWORK_CRT)
     (folder / NODE_CRT).write_text(pem, encoding='ascii')
     return fields['name']
