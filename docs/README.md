@@ -8,9 +8,11 @@ another) reads what other machines shared. Decision record: [ADR 0001](adr/0001-
 
 Nothing crosses machines without the owner at a terminal: a model can only queue a lesson (`publish_entry`), and
 `review` (it refuses without a terminal) decides what is published and what is used locally. Questions asked through
-`ask_peers` never leave the machine. The one exception is the chat page: when this machine cannot answer a prompt
-you send, the chat goes to up to 3 members whose owners turned `accept on`; each of them reads the whole chat, even
-one that then answers busy, limited or off, and the page names every one of them while the answer streams.
+`ask_peers` never leave the machine. Two things do send text to another machine's model: the chat page (when this
+machine cannot answer a prompt you send, the chat goes to up to 3 members whose owners turned `accept on`; each of
+them reads the whole chat, even one that then answers busy, limited or off, and the page names every one of them
+while the answer streams) and the `ask_machine` tool of the plain `mcp` server (one prompt to one named member, when
+your own client's permission rules let it run). No member can run a command or read a file on another member.
 
 ## Requirements
 
@@ -101,11 +103,38 @@ claude mcp add-json peer-node '{"command": "<python>", "args": ["-I", "-B", "<ap
 [mcp_servers.peer-node]        # Codex config.toml
 command = "<python>"
 args = ["-I", "-B", "<app>/peernode.py", "mcp"]
+tool_timeout_sec = 200         # ask_machine waits up to 190 s for the other machine's answer
 ```
 
-Tools: `ask_peers(query, topics?)` exchanges with up to 8 listening members (5 s) and searches the verified local
-cache; `publish_entry(topic, text)` queues a screened lesson for review (50 a day); `peer_status()` reports counts.
+Tools:
+
+- `ask_peers(query, topics?)` exchanges with up to 8 listening members (5 s) and searches the verified local cache.
+- `publish_entry(topic, text)` queues a screened lesson for review (50 a day).
+- `peer_status()` reports counts and what every member says it is doing now (live view, below); it exchanges once
+  first when this machine's last exchange is older than 2 minutes.
+- `ask_machine(name, prompt)` sends one prompt (at most 8,000 characters) to one named member that listens and
+  returns `{machine, status, untrusted_answer}`. It sends once: a member that is busy, limited, off or out of reach
+  is reported as such, never retried and never swapped for another member. It refuses this machine's own name and a
+  member without a current listening address. The member answers with its locked-down delegated run (below), under
+  its own `accept` switch, daily cap, one prompt slot and run lock. Whether a call runs at all is decided by your
+  client's own permission rules (the node never pre-allows it); under Claude Code's `auto` mode its classifier
+  decides each call. A call your client cancels keeps running on the member until it ends.
+
 Daily: `peernode.py review`.
+
+### Live view
+
+Every exchange carries each machine's signed status: whether a run holds its run lock (`busy`) and the assistant
+sessions on it that run the plain peer-node MCP server, each with the last component of its working folder (`~` for
+the home folder, `-` for a root or a name the screen refuses), the client's name (for example `claude-code`) and its
+start. Nothing else: no prompt, answer, chat title, command line, full path or offer. A session lists itself while it
+runs (a lock file in `<data>/sessions`, no process scan); `mcp --chat` runs are never listed. Statuses are relayed,
+so a machine that only connects outward is seen through the listening members. Each record is signed with its
+machine's member key and checked on receipt: the signing certificate must name that machine and must not be revoked,
+the record must be at most 15 minutes old and at most 2 minutes ahead, and newer than the one held; at most 19
+records ride a line and the first one that fails its check ends the status part of that message (its entries are
+kept). Statuses live in `peer.sqlite3` (format 5) for 15 minutes, never on the chain or in the learning file; a
+revocation deletes the revoked machine's status.
 
 ## Listening (optional; a few listeners are enough)
 
@@ -136,7 +165,9 @@ the network key on a VM. Watch it with `status` over SSH, or `status --web` thro
 Ctrl+C: this machine (sharing, listener, own head, network fingerprint, forbidden-terms count), members (name,
 certificate fingerprint and serial, registration date, address, state, last exchange, head, received today/total,
 hidden), revoked certificates, waiting counts and listener usage for 48 hours. Loopback only, exact Host and Origin
-checks, read-only, counts only, no form, refreshed on open and on Refresh.
+checks, read-only, counts only, no form, refreshed on open and on Refresh. Each member also shows its live status:
+busy or idle, its session count and the status age; the terminal `status` adds each session's folder, client and
+start, and the web page never shows folder or client names.
 
 ## Chat page and delegated prompts
 
@@ -164,8 +195,10 @@ Setup is terminal-only:
   says otherwise); `accept off` stops it. Only a listening (`share`) machine can receive prompts. `serve` reads the
   switch at each prompt, so no restart is needed.
 - Your own prompts (typed on this machine's page and answered by this machine) run your own Claude Code with your
-  settings, tools and permission rules, in your home folder, plus the peer-node `ask_peers` search; as with your own
-  `claude -p`, a tool call your rules would ask about is refused (there is no one to answer the question).
+  settings, tools and permission rules, in your home folder, plus the plain peer-node server (`ask_peers` and
+  `peer_status` allowed by the node; `ask_machine` only if your own rules allow it); as with your own `claude -p`, a
+  tool call your rules would ask about is refused (there is no one to answer the question). The page's stream
+  carries one `asked` line per `ask_machine` call of the run, refused calls included.
 - A prompt from another machine stays locked down: its run uses `--restricted`, no built-in tool, no user or
   project settings, hooks, CLAUDE.md or memory, and no other MCP server, no git instructions or git status (git looks for no repository at or above the data folder); the run is
   stopped if Claude Code reports any other tool, a skill, a slash command, a plugin that is not built in or another
@@ -220,7 +253,26 @@ check keeps a model's tool call from deciding, not your own programs.
 
 Your own prompts: answers from other machines earlier in the chat are part of what your own Claude Code reads, and a
 hostile answer can try to steer a run that has your tools; your own permission rules decide every tool call, the same
-as when you paste text into your own Claude Code, and nothing else does (R72).
+as when you paste text into your own Claude Code, and nothing else does (R79; members' statuses are in that context
+too).
+
+Live view and `ask_machine`:
+
+- R73: a hostile text in the context of any session that has `ask_machine` (your own run included) can make it send
+  prompts to members whenever your client's permission rules allow the tool, and the prompt can carry session data
+  (up to 8,000 characters per call) to that member, or to the holder of a stolen member key before its revocation.
+  Each send waits for its answer (one at a time per session) and each member bounds it with `accept`, its cap, one
+  prompt slot and its run lock. Under Claude Code's `auto` mode the classifier, not you, approves each call. A call
+  your client cancels keeps running on the member. The guarantee rests on your client's permission rules.
+- R75: a machine that only connects outward is shown as of its own last exchange (no timer); a relaying member can
+  hold back a newer record, so a member can look up to 15 minutes old.
+- R76: a machine whose clock is more than 2 minutes ahead or 15 minutes behind is never shown; until a revocation
+  arrives, a stolen member key can sign that member's status, including a time up to 2 minutes ahead that holds off
+  the real member's records for that long.
+- R77: only assistant sessions that load the peer-node MCP server are listed; a member can sign any session list for
+  itself (only its own); folder names reach every member (screened, last component only, home as `~`).
+- R78: statuses need every member on the same release: an older member refuses the new line and shows the newer one
+  offline; a new member reads an older member's line without statuses.
 
 Delegated prompts: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
 (do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name
