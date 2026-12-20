@@ -109,6 +109,18 @@ class ChatTests(unittest.TestCase):
         self.assertIn('sessionStorage', script)
         self.assertIn("'X-Peer-Chat-Key'", script)
 
+    def test_page_script_starts_a_new_chat_after_a_delete_elsewhere_and_fails_a_stream_without_done(self):
+        script = (ROOT / 'peernode' / 'web' / 'chat.js').read_text(encoding='utf-8')
+        deleted = script.index("response.status === 404 && page.session !== null")
+        branch = script[deleted:script.index('if (!response.ok)', deleted)]
+        for part in ('page.session = null;', "history.pushState({s: null}, '', '/');",
+                     "'This chat was deleted in another tab. Try again starts a new chat.'"):
+            self.assertIn(part, branch)
+        loop_end = script.index("answer.status = answer.status || 'failed';   // A stream")
+        self.assertLess(script.index('if (done) break;'), loop_end)
+        self.assertLess(loop_end, script.index('} catch (error) {', loop_end))
+        self.assertLess(len(script.splitlines()), 500)
+
     def test_sessions_search_answers_and_delete(self):
         fixture.lesson(self.net.member('bob'), 'Write the failing test first, then the change.')
         fixture.deliver(nodes.Node(self.net.base / 'bob'), self.alice)

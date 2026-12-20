@@ -351,10 +351,13 @@ async function send() {
   $('messages').scrollTop = $('messages').scrollHeight;   // The busy line under the prompt box took room.
   try {
     const response = await api('/api/send', {session: page.session, text, target}, page.controller.signal);
-    if (!response.ok) {
-      const failure = await response.json().catch(() => ({}));
-      throw new Error(failure.error || 'The send was refused.');
+    if (response.status === 404 && page.session !== null) {   // Deleted in another tab: the next send starts a chat.
+      page.session = null;
+      history.pushState({s: null}, '', '/');
+      $('chat-title').textContent = 'New chat';
+      throw new Error('This chat was deleted in another tab. Try again starts a new chat.');
     }
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'The send was refused.');
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -380,6 +383,7 @@ async function send() {
         }
       }
     }
+    answer.status = answer.status || 'failed';   // A stream that ended without its done line failed.
   } catch (error) {
     if (page.controller.signal.aborted) answer.status = 'stopped';
     else if (error.message !== 'key') { answer.reason = error.message; answer.status = answer.status || 'failed'; }
