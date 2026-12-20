@@ -3,7 +3,7 @@
 A `local` address is tried only inside the caller's own subnets (same IPv4 /24 or IPv6 /64). A seed may be any
 registered member; a learned address must present a certificate whose CN equals the member that published it.
 One absolute 5 s deadline covers every network step of a call; entries are verified afterwards, one peer at a time.
-A delegated prompt goes only to the member the owner named, on its listener, and its answer lines are relayed as they
+A delegated prompt goes only to the member the chat page picked, on its listener, and its answer lines are relayed as they
 come (deadline 190 s); the host's offer is taken only from that direct, TLS-authenticated host.
 """
 from contextlib import closing
@@ -24,6 +24,7 @@ MAX_PEERS = 8
 DEADLINE = 5.0
 PROMPT_DEADLINE = 190.0
 MAX_ANSWER = 64 * 1024
+UNREACHABLE = 'unreachable'   # Nothing was sent: the chat page may try another member.
 
 
 def own_addresses():
@@ -177,26 +178,30 @@ def absorb(node, db, outcome, screen):
 
 
 def prompt(node, name, text, on_text, stopped=lambda: False, deadline_seconds=PROMPT_DEADLINE):
-    """Send one prompt to member `name`; on_text gets each answer chunk; returns the host's done status."""
+    """Send one prompt to member `name`; on_text gets each answer chunk; returns the host's done status, or
+    'unreachable' when the prompt never left this machine (no route, no connection, no handshake with that member)."""
     node.require_member()
     with closing(node.open()) as db:
         address, revoked = store.addresses(db).get(name), store.revoked(db)
     if name == node.name or not address:
         return 'off'   # Only a listening member can receive a prompt (no relay, no reverse channel).
     if address['mode'] == 'local' and not same_subnet(address['host'], own_addresses()):
-        return 'failed'
+        return UNREACHABLE
     end = time.monotonic() + deadline_seconds
     try:
         raw = socket.create_connection((address['host'], address['port']), timeout=DEADLINE)
     except OSError:
-        return 'failed'
+        return UNREACHABLE
     raw.setblocking(False)
     tls = client_context(node).wrap_socket(raw, do_handshake_on_connect=False)
     try:
-        handshake(tls, time.monotonic() + DEADLINE)
-        who = peer_identity(tls, revoked)
+        try:
+            handshake(tls, time.monotonic() + DEADLINE)
+            who = peer_identity(tls, revoked)
+        except (OSError, ssl.SSLError, TimeoutError, ValueError):
+            return UNREACHABLE
         if who is None or who[0] != name:
-            return 'failed'
+            return UNREACHABLE
         line = json.dumps({'v': 1, 'to': name, 'kind': 'prompt', 'text': text}, separators=(',', ':'))
         write_all(tls, line.encode('ascii') + b'\n', time.monotonic() + DEADLINE)
         return _relay(node, tls, name, on_text, stopped, end)

@@ -328,6 +328,12 @@ def clear_limited(db):
         return db.execute("DELETE FROM meta WHERE key='limited_until'").rowcount > 0
 
 
+def limited_until(db):
+    """The stored end of this machine's usage limit (a limit text of a run), 0 when none."""
+    row = db.execute("SELECT value FROM meta WHERE key='limited_until'").fetchone()
+    return int(row[0]) if row else 0
+
+
 def own_offer(db, config, now=None):
     """off (accept off or no Claude), limited with until (a limit text, or the daily cap until UTC midnight), else
     open."""
@@ -335,8 +341,7 @@ def own_offer(db, config, now=None):
     accept, kind = config.get('accept') or {}, (config.get('assistant') or {}).get('kind')
     if not accept.get('on') or kind != 'claude':
         return {'state': 'off', 'until': 0}
-    row = db.execute("SELECT value FROM meta WHERE key='limited_until'").fetchone()
-    until = int(row[0]) if row else 0
+    until = limited_until(db)
     if until > now:
         return {'state': 'limited', 'until': until}
     if sum(served_today(db, now).values()) >= int(accept.get('daily', 20)):
