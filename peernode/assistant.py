@@ -219,6 +219,16 @@ def _stop_signal(number, frame):
     raise SystemExit(0)
 
 
+def assistant_words(event):
+    """The text of an assistant event (the model's whole turn), which a limit line must not come from either."""
+    message = event.get('message')
+    content = message.get('content') if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return ''
+    return ''.join(item['text'] for item in content
+                   if isinstance(item, dict) and item.get('type') == 'text' and isinstance(item.get('text'), str))
+
+
 class Run:
     """One assistant run. Iterate events() for text chunks; afterwards status is ok|stopped|failed|limited."""
 
@@ -311,6 +321,8 @@ class Run:
                             return
                         streamed.append(text)
                         yield text
+                elif kind == 'assistant':
+                    streamed.append('\n' + assistant_words(event) + '\n')   # Never yielded: the deltas carry it.
                 elif kind == 'result':
                     result = event
             self.status = self._judge(checked, result, ''.join(streamed))

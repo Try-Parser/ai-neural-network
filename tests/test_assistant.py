@@ -136,7 +136,9 @@ class ConnectorTests(unittest.TestCase):
                  'error result, the line was streamed': ([fc.text('Sure: ' + limit + '\n'), fc.result(
                      limit, error=True)], 'failed'),
                  'error result with no text, model wrote it': ([fc.assistant_text(limit), fc.result(
-                     None, error=True)], 'failed')}
+                     None, error=True)], 'failed'),
+                 'error result, the model wrote the line in its turn only': ([fc.assistant_text(
+                     'Sure: ' + limit), fc.result(limit, error=True)], 'failed')}
         for name, (lines, expected) in cases.items():
             with self.subTest(name):
                 run, _, _ = self.run_plan([fc.init_event()] + lines)
