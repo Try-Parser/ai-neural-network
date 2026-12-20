@@ -4,6 +4,8 @@ A minimal node that lets machines you registered share short, owner-approved les
 across the internet, with no central server. Python standard library plus the OpenSSL command line; runs on a
 low-spec computer (1 core, 512 MB RAM). Any MCP client (Claude Code, Codex or another) can read what other machines
 shared; nothing is published or used without the owner's approval at a terminal.
+Each machine's own settings (name, joining a network, seeds, sharing, the assistant) can also be changed on the
+Settings view of its local chat page; the network key and its passphrase stay in the terminal.
 
 - Install and use: [docs/README.md](docs/README.md)
 - Decision record: [docs/adr/0001-peer-node.md](docs/adr/0001-peer-node.md)

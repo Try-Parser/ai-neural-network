@@ -90,8 +90,9 @@ peernode.py init --name <member-name>
 peernode.py join <member-name>.crt network.crt --network-fingerprint <fingerprint from the owner>
 ```
 
-`setup.txt` in the data folder repeats what to send to the owner. Then edit `config.json` in `~/.peer-node`:
-`seeds` (one or more listening members, `"host:port"`), `learning_file` (the file `review` Use appends to; choose a
+`setup.txt` in the data folder repeats what to send to the owner. Add one or more listening members to start from
+with `peernode.py seeds add <host:port>` (`seeds` lists them, `seeds remove <host:port>` drops one). Then edit
+`config.json` in `~/.peer-node`: `learning_file` (the file `review` Use appends to; choose a
 plain notes file, never a file your assistant reads as instructions such as `CLAUDE.md` or `AGENTS.md`),
 `forbidden_terms` (your terms file, one literal term per line; publishing is off without it) and `follow` (topics,
 empty means all; never sent anywhere).
@@ -195,7 +196,7 @@ answered is shown:
 | 2 | Otherwise up to 3 members whose last offer was open (at most 15 minutes old; the exchange that refreshes the offers runs only when no fresh open member exists), tried in random order within one 190 s deadline for the whole send. A member answering busy, limited or off before any text (it has already received the whole chat), or one that cannot be reached, is skipped; an answer that fails after its first text, or a deadline that runs out, is not sent anywhere else. A prompt over 60 KiB as escaped JSON is never sent to a member |
 | 3 | If none answered: "No machine can answer right now. Here is what the network knows" (or "This message is too long to send to another machine. Here is what the network knows."), the `ask_peers` search of your cache, listed as untrusted data; no model runs |
 
-Setup is terminal-only:
+Set up at the terminal or on the Settings page (next section), through the same code:
 
 - `assistant claude` pins the Claude Code CLI found on `PATH` (version 2.1.281 or later); `assistant none` removes
   it. A machine without Claude Code (Codex only, for example) stays `none`: its sends go to members or the search,
@@ -220,6 +221,31 @@ Setup is terminal-only:
   limited, off; older than 15 minutes reads unknown); a send with no fresh open offer runs one exchange first.
 - One assistant run at a time per machine, shared by your page and delegated prompts; 180 s per delegated answer,
   600 s for your own. The host keeps counts only (served per member per day), never prompt or answer text.
+
+## Settings page
+
+The chat page's sidebar has **Settings**: each machine's owner sets up and changes its own membership there, on that
+machine only (same `127.0.0.1` page, same key, Host and Origin checks; on a cloud machine only through an SSH tunnel).
+Every change does exactly what its terminal command does (the code is shared, `peernode/setup.py`).
+
+- This machine: the name and key (the first `init` only), the assistant (Claude Code or none), and prompts from
+  members (`accept`); turning prompts on shows the same warnings as the terminal and asks you to confirm.
+- Join a network: shows this machine's request and fingerprint to copy for the network owner, then takes the member
+  certificate, the network certificate and the network fingerprint the owner told you. Each box takes exactly one
+  certificate; a pasted private key is refused and never shown back. Join is refused once this machine has joined.
+- Connections: seeds (add, remove) and sharing (off, local or public, with address, port and the ranges for the
+  firewall step); the firewall step is shown for you to run, never run; the listener service state is read only.
+- Network owner (only where the network key is, or a Create step on a machine with no key that does not listen):
+  the network certificate and fingerprint, the issued list with each certificate to copy, Register (checks a pasted
+  request and its name, shows its fingerprint) and Revoke (shows the member's last known head).
+- Members: every other member this machine knows, with its state and what it says it is doing now.
+
+**The network key and its passphrase stay in the terminal.** The page has no passphrase field and no route takes one.
+Create, Register and Revoke give you one command with this install's paths to copy and run in a terminal on the key
+machine (PowerShell on Windows); it asks the passphrase there. `network register` prints the request fingerprint
+again before it signs: compare that terminal line with the member out of band, not the page's copy (a browser
+extension can change a page). Not on the page at all: `review`, `init --rotate`, joining again, and
+`network init --on-listening-machine`.
 
 ## Content safety
 
@@ -260,6 +286,13 @@ run `serve` only while you are logged in. A machine removed while offline leaves
 owner revokes it. The `review` terminal check is met by any program of your user that holds a pseudo-terminal (an
 assistant with shell access counts as you there), and such a program can also edit the learning file directly: the
 check keeps a model's tool call from deciding, not your own programs.
+
+Settings page (R74): any program of your user, and any browser extension allowed on all sites, can read the page key
+from the terminal or the tab while `chat` runs and change what Settings changes: the assistant, `accept on`
+(delegated prompts on this machine's account up to its cap), sharing and seeds; on a machine that has not joined yet
+it can join another network (check the network fingerprint `status` shows afterwards). It cannot register or revoke
+machines, re-pin a joined machine or make a new key. A page save and a terminal command at the same moment can lose
+one of the two changes.
 
 Your own prompts: answers from other machines earlier in the chat are part of what your own Claude Code reads, and a
 hostile answer can try to steer a run that has your tools; your own permission rules decide every tool call, the same
