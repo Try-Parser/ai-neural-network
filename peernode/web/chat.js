@@ -318,6 +318,7 @@ async function send() {
   $('live').textContent = target === 'search' ? 'Searching' : 'Sent to ' + targetName(target);
   page.controller = new AbortController();
   updateSend();
+  $('messages').scrollTop = $('messages').scrollHeight;   // The busy line under the prompt box took room.
   try {
     const response = await api('/api/send', {session: page.session, text, target}, page.controller.signal);
     if (!response.ok) {
