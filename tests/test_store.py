@@ -1,4 +1,5 @@
 """Peer store: caps, flooding, format version, rotation after theft, batch fingerprints, receiver-side follow."""
+import calendar
 from contextlib import closing
 import json
 import shutil
@@ -174,6 +175,38 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(client.ask(bob, fixture.Screenless())['stored'], 2)
         result, _ = Tools(nodes.Node(bob.folder), fixture.Screenless).ask_peers('lesson')
         self.assertEqual([item['topic'] for item in result['untrusted_peer_data']], ['testing'])
+
+    def test_a_format_3_store_gains_the_offer_columns_and_prompt_counts_and_keeps_its_peers(self):
+        alice = self.net.member('alice')
+        path = alice.folder / nodes.STORE
+        with closing(alice.open()) as db:
+            store.record_peer(db, 'bob', {'bob': 3})
+        with closing(sqlite3.connect(path)) as db:
+            for column in ('offer', 'offer_until', 'offer_seen'):
+                db.execute('ALTER TABLE peers DROP COLUMN %s' % column)
+            db.execute('DROP TABLE prompt_usage')
+            db.execute("UPDATE meta SET value='3' WHERE key='format'")
+            db.commit()
+        with closing(alice.open()) as db:
+            columns = {row[1] for row in db.execute('PRAGMA table_info(peers)')}
+            self.assertTrue({'offer', 'offer_until', 'offer_seen'} <= columns)
+            self.assertEqual(db.execute("SELECT value FROM meta WHERE key='format'").fetchone()[0], str(store.FORMAT))
+            self.assertEqual(store.peer_have(db, 'bob'), {'bob': 3})
+            self.assertEqual(store.offers(db)['bob']['state'], 'unknown')
+            store.count_prompt(db, 'bob')
+            self.assertEqual(store.served_today(db), {'bob': 1})
+
+    def test_the_daily_cap_is_limited_until_the_next_utc_midnight(self):
+        alice = self.net.member('alice')
+        config = {'assistant': {'kind': 'claude'}, 'accept': {'on': True, 'daily': 2}}
+        now = calendar.timegm((2026, 12, 20, 23, 59, 30))
+        with closing(alice.open()) as db:
+            store.count_prompt(db, 'bob', now)
+            self.assertEqual(store.own_offer(db, config, now), {'state': 'open', 'until': 0})
+            store.count_prompt(db, 'carol', now)
+            self.assertEqual(store.own_offer(db, config, now),
+                             {'state': 'limited', 'until': calendar.timegm((2026, 12, 21, 0, 0, 0))})
+            self.assertEqual(store.own_offer(db, config, now + 31)['state'], 'open')   # A new UTC day.
 
 
 if __name__ == '__main__':

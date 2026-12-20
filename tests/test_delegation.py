@@ -130,6 +130,44 @@ class DelegationTests(unittest.TestCase):
         self.assertFalse(alive(pid), 'a grandchild of the CLI outlived serve')
         thread.join(30)
 
+    def test_an_older_member_without_an_offer_still_exchanges_and_nothing_is_recorded(self):
+        old_request = {'v': 1, 'to': 'hub', 'have': {}, 'entries': [], 'certs': {}}
+        old_answer = {'have': {}, 'entries': [], 'certs': {}}
+        self.assertIsNotNone(exchange.parse_message(json.dumps(old_request).encode(), request=True))
+        self.assertIsNotNone(exchange.parse_message(json.dumps(old_answer).encode(), request=False))
+        for bad in ({'state': 'open'}, None, 'open'):
+            self.assertIsNone(exchange.parse_message(json.dumps(dict(old_answer, offer=bad)).encode(), request=False))
+        build, answer = client.request_for, server.respond
+
+        def without_offer(line):
+            message = json.loads(line)
+            del message['offer']
+            return json.dumps(message).encode() + b'\n'
+
+        fixture.seeds(self.alice, self.listener)
+        with patch.object(client, 'request_for', lambda node, name: without_offer(build(node, name))), \
+                patch.object(server, 'respond', lambda *args: without_offer(answer(*args))):
+            self.assertEqual(client.ask(self.alice, fixture.Screenless())['contacted'], ['hub'])
+        for member, other in ((self.hub, 'alice'), (self.alice, 'hub')):
+            with closing(member.open()) as db:
+                row = db.execute('SELECT last_ok, offer FROM peers WHERE name=?', (other,)).fetchone()
+                self.assertIsNotNone(row['last_ok'])
+                self.assertIsNone(row['offer'])
+
+    def test_refresh_updates_a_members_offer(self):
+        def hub_state():
+            status, data = self.post('/api/refresh', {})
+            self.assertEqual(status, 200)
+            return {item['value']: item['state'] for item in json.loads(data)['targets']}['hub']
+
+        self.assertEqual(hub_state(), 'open')
+        self.switch(on=False)
+        self.assertEqual(hub_state(), 'off')
+        with closing(self.hub.open()) as db:
+            store.mark_limited(db, time.time() + 3600)
+        self.switch(on=True)
+        self.assertTrue(hub_state().startswith('limited until '))
+
     def test_accept_on_clears_a_stored_limit(self):
         with closing(self.hub.open()) as db:
             store.mark_limited(db, time.time() + 3600)
