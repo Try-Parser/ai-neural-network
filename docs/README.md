@@ -40,7 +40,9 @@ Older systems (Debian 11, Ubuntu 20.04, Apple's built-in Python) lack the floor;
    client setting is changed, and nothing is downloaded.
 3. Update: run the same command from a newer tree. A running listener service is stopped and restarted; the data
    folder `~/.peer-node` is never touched. Restart open MCP sessions afterwards. Update every member together: a
-   machine on an older version shows as offline to updated machines.
+   machine on an older version shows as offline to updated machines. Back to the previous release: stop `serve`, run
+   `UPDATE meta SET value='4' WHERE key='format'` on `~/.peer-node/peer.sqlite3` (format-4 code ignores the
+   `statuses` table), then install the older tree.
 4. Remove: `peernode.py remove` (it runs `share off` first while sharing, removes the service and the app folder);
    `--purge-data` also deletes the data folder after you type `yes`, and is refused while `network.key.PRIVATE` or
    `issued.json` is there (move them to your offline backup first). Remove the MCP client entries by hand.
