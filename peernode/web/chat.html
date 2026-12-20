@@ -8,34 +8,68 @@
 </head>
 <body>
   <div class="chat">
-    <aside class="side" aria-labelledby="side-title">
-      <p class="crumb">Peer node</p>
-      <h2 id="side-title" class="label">Chats</h2>
-      <button type="button" id="new-chat" class="btn btn-primary">New chat</button>
+    <aside id="side" class="side" aria-labelledby="side-title">
+      <div class="side-top">
+        <p class="brand"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle
+          cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 11l7.6-3.9M8.2 13l7.6 3.9"/></svg>
+          <span>Peer chat</span><span id="machine" class="brand-machine"></span></p>
+        <button type="button" id="side-close" class="icon-btn only-narrow" aria-label="Close chats">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <button type="button" id="new-chat" class="btn btn-block"><svg class="icon" viewBox="0 0 24 24"
+        aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+      <h2 id="side-title" class="overline">Your chats</h2>
       <ul id="sessions" class="sessions"></ul>
-      <p class="side-note">Chats stay on this machine only.</p>
+      <p id="sessions-empty" class="side-empty" hidden>No chats yet. Your first prompt starts one.</p>
+      <p class="side-note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14"
+        height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Chats are saved on this machine only.</p>
     </aside>
+    <div id="scrim" class="scrim" hidden></div>
 
-    <main class="main" aria-labelledby="chat-title">
+    <main id="main" class="main" aria-labelledby="chat-title">
       <header class="head">
+        <button type="button" id="side-open" class="icon-btn only-narrow" aria-label="Show chats" aria-controls="side"
+          aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path
+          d="M4 6h16M4 12h16M4 18h16"/></svg></button>
         <h1 id="chat-title">New chat</h1>
-        <div class="pick">
-          <label for="target" class="label">Who answers</label>
-          <select id="target"></select>
-          <button type="button" id="refresh" class="btn">Refresh</button>
-        </div>
+        <button type="button" id="new-chat-top" class="icon-btn only-narrow" aria-label="New chat"><svg class="icon"
+          viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </header>
       <p id="notice" class="notice" role="alert" hidden></p>
       <section id="messages" class="messages" aria-label="Conversation">
-        <p id="empty" class="empty">Ask this machine's assistant, search what other machines shared, or pick a member
-          that takes prompts. The answer streams in as it is written.</p>
+        <div id="empty" class="empty">
+          <h2 class="empty-title">What would you like to ask?</h2>
+          <p class="empty-lead">Pick who answers below the prompt box. Each answer appears as it is written.</p>
+          <ul class="choices">
+            <li><button type="button" class="choice" data-target="local"><span class="choice-name">This
+              machine</span><span class="choice-text">Its AI answers here. Nothing leaves this machine.</span></button></li>
+            <li><button type="button" class="choice" data-target="search"><span class="choice-name">Search shared
+              knowledge</span><span class="choice-text">Lists lessons other machines shared. No AI answer.</span></button></li>
+            <li><button type="button" class="choice" data-target="member"><span class="choice-name">Another
+              machine</span><span class="choice-text">Its AI answers. That machine and its owner read the chat.</span></button></li>
+          </ul>
+        </div>
       </section>
       <form id="composer" class="composer">
-        <label for="prompt" class="label">Prompt</label>
-        <textarea id="prompt" rows="3" maxlength="8000" aria-describedby="prompt-help"></textarea>
-        <div class="composer-row">
-          <p id="prompt-help" class="help">Enter sends, Shift+Enter starts a new line. <span id="count">0</span> / 8000</p>
-          <button type="submit" id="send" class="btn btn-primary">Send</button>
+        <div class="composer-box">
+          <label for="prompt" class="sr-only">Prompt</label>
+          <textarea id="prompt" rows="2" maxlength="8000" placeholder="Ask something. Enter sends, Shift+Enter adds a line." aria-describedby="prompt-help"></textarea>
+          <div class="composer-row">
+            <div class="pick">
+              <label for="target" class="pick-label">Answer from</label>
+              <select id="target" aria-describedby="target-note"></select>
+            </div>
+            <div class="send-side">
+              <p id="prompt-help" class="help"><span class="sr-only">Enter sends, Shift+Enter starts a new line. </span><span
+                id="count">0</span> / 8000</p>
+              <button type="submit" id="send" class="btn btn-primary"></button>
+            </div>
+          </div>
+        </div>
+        <p id="target-note" class="target-note"></p>
+        <div class="composer-foot">
+          <p id="others" class="others"></p>
+          <button type="button" id="refresh" class="btn btn-quiet">Check machines again</button>
         </div>
       </form>
       <p id="live" class="sr-only" role="status" aria-live="polite"></p>
