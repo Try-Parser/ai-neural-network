@@ -5,8 +5,11 @@ rebinding and cross-site reads), a strict CSP; the store is opened read-only and
 """
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
 import socket
+import sys
+import webbrowser
 
 from . import status
 
@@ -98,3 +101,16 @@ def serve(folder, port, out=print):
         pass
     finally:
         server.server_close()
+
+
+def open_in_browser(address, out):
+    """Only where a window can open: on a Linux server or over SSH the stdlib would start a text browser in this
+    terminal (lynx, w3m) and wait for it, so the page would never start."""
+    shown = False
+    if sys.platform in ('win32', 'darwin') or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'):
+        try:
+            shown = webbrowser.open(address)
+        except Exception:   # No error text is printed: it could repeat the address.
+            shown = False
+    if not shown:
+        out('Could not open a browser here: open the address above yourself.', flush=True)
