@@ -9,8 +9,10 @@ const narrow = window.matchMedia('(max-width: 899px)');
 const coarse = window.matchMedia('(pointer: coarse)');   // Touch keyboards: Enter adds a line, the arrow sends.
 const here = () => (page.state && page.state.machine) || 'this machine';
 
+const KEY_IN_HASH = /(?:^#|&)k=([A-Za-z0-9_-]{20,100})/;
+
 function takeKey() {
-  const match = /(?:^#|&)k=([A-Za-z0-9_-]{20,100})/.exec(location.hash);
+  const match = KEY_IN_HASH.exec(location.hash);
   if (match) {
     sessionStorage.setItem(KEY_NAME, match[1]);
     history.replaceState(history.state, '', location.pathname + location.search);   // The key leaves the address bar.
@@ -292,6 +294,11 @@ function startNew() {
 }
 
 takeKey();
+window.addEventListener('hashchange', () => {   // A new link pasted into this tab changes only the fragment: start again.
+  if (!KEY_IN_HASH.test(location.hash)) return;
+  takeKey();
+  location.reload();
+});
 $('composer').addEventListener('submit', (event) => {
   event.preventDefault();
   if (page.controller) page.controller.abort();   // The arrow reads Stop while an answer streams.
