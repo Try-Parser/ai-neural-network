@@ -8,8 +8,8 @@ another) reads what other machines shared. Decision record: [ADR 0001](adr/0001-
 
 Nothing crosses machines without the owner at a terminal: a model can only queue a lesson (`publish_entry`), and
 `review` (it refuses without a terminal) decides what is published and what is used locally. Questions asked through
-`ask_peers` never leave the machine. The one exception is the chat page: a prompt leaves the machine only when you
-press Send with another member named as the target, and only a member whose owner turned `accept on` answers it.
+`ask_peers` never leave the machine. The one exception is the chat page: when this machine cannot answer a prompt
+you send, the chat goes to another member whose owner turned `accept on`, and the answer names that machine.
 
 ## Requirements
 
@@ -144,17 +144,19 @@ New chat, the conversation, a prompt box and the answer streamed as it is writte
 in `chat.sqlite3` in the data folder (at most 500 chats, 200 messages each, 50 MB; nothing is deleted for you).
 Each start prints the page address with a new key after `#k=`; open that address, and close the tab when `chat` stops.
 
-| Who answers (picked per send; the default is This machine, never a member) | What happens |
+The node picks who answers each send, in this order; each answer is captioned "Answered by <machine>":
+
+| Order | Who answers |
 | --- | --- |
-| This machine (Claude) | Your own Claude Code answers with the peer-node search as its only tool |
-| Search shared knowledge | The `ask_peers` search; results are listed as untrusted data, no model runs |
-| A member (shown with its state: open, limited until a time, off, unknown) | The chat goes to that member over its listener and its owner's Claude Code answers; a confirm dialog names the member before the first send of a chat |
+| 1 | This machine, when its assistant is Claude, it is not at a usage limit and no other run is going: your own Claude Code answers with the peer-node search as its only tool |
+| 2 | Otherwise up to 3 members whose last offer was open (at most 15 minutes old; when none is, one exchange refreshes the offers first), tried in random order. A member answering busy, limited or off, or one that cannot be reached, before any text is skipped; an answer that fails after its first text is not sent anywhere else |
+| 3 | If none answered: "No machine can answer right now. Here is what the network knows", the `ask_peers` search of your cache, listed as untrusted data; no model runs |
 
 Setup is terminal-only:
 
 - `assistant claude` pins the Claude Code CLI found on `PATH` (version 2.1.281 or later); `assistant none` removes
-  it. A machine without Claude Code (Codex only, for example) stays `none`: its page offers search and members, and
-  its own MCP clients keep the peer-node tools.
+  it. A machine without Claude Code (Codex only, for example) stays `none`: its sends go to members or the search,
+  and its own MCP clients keep the peer-node tools.
 - `accept on [--daily N]` lets members send prompts to this machine (off by default; 20 a day unless `N` 1-500
   says otherwise); `accept off` stops it. Only a listening (`share`) machine can receive prompts. `serve` reads the
   switch at each prompt, so no restart is needed.
@@ -166,7 +168,7 @@ Setup is terminal-only:
   after it answered its daily cap (until UTC midnight). `accept on` clears a stored limit (your way out if a limit
   was read wrongly). A limited or `off` machine refuses prompts at once and keeps
   exchanging and serving knowledge. Each machine tells its direct peers its own state in every exchange (open,
-  limited, off; older than 15 minutes reads unknown); Refresh on the page runs one exchange.
+  limited, off; older than 15 minutes reads unknown); a send with no fresh open offer runs one exchange first.
 - One assistant run at a time per machine, shared by your page and delegated prompts; 180 s per answer. The host keeps
   counts only (served per member per day), never prompt or answer text.
 
@@ -214,7 +216,9 @@ Delegated prompts: your organisation's managed Claude Code settings, hooks and m
 (do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name
 and home folder path from answers (`accept on` says so every time). A plan with paid usage credits never reports a
 limit while credits last, so delegated prompts can spend your money up to your spend limit. The host's owner, its
-programs and its assistant provider can read a prompt sent to it. A limit is read only from the documented texts:
+programs and its assistant provider can read a prompt sent to it. Chat page: when this machine cannot answer, the
+chat is sent to a member with no confirm step; the answer names the machine that read it. A member can claim open to
+attract prompts; the random order, at most 3 tries per send and the caption are the whole control. A limit is read only from the documented texts:
 another wording counts as a failed run, an unreadable reset time as 60 minutes; whether a real limit arrives in exactly
 that form is not proven yet. Only an error result's own text counts (never a turn-limit error, never a line the model
 streamed), so an answer cannot mark the host limited; a real limit that arrives as a model-written line counts as
