@@ -1,14 +1,18 @@
 """A malicious member or relay: stubs, one bad answer among many, forks shown only by signed history, reset."""
 from contextlib import closing
 import json
+import os
 import shutil
+import subprocess
+import tempfile
 import time
+import types
 import unittest
 from unittest.mock import patch
 
 import peer_fixture as fixture
-from peernode import client, exchange, node as nodes, review, server, store
-from peernode.crypto import cert_fingerprint
+from peernode import client, exchange, node as nodes, review, server, store, verify
+from peernode.crypto import OpenSSL, cert_fingerprint
 
 
 def answer(entries, certs):
@@ -153,6 +157,47 @@ class AttackTests(unittest.TestCase):
         self.reset_by_review()
         self.assertEqual([row['seq'] for row in fixture.rows(self.bob, 'alice')], [1, 2])
         self.assertEqual(fixture.deliver(self.alice, self.bob), 1)
+
+
+class CertificateBudgetTests(unittest.TestCase):
+    """One answer cannot make the caller check many failing new certificates on the entries path."""
+
+    def test_the_entries_part_stops_checking_new_certificates_at_the_first_failure(self):
+        net, work = fixture.Network(self), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work, True)
+        alice, entries, certs = net.member('alice'), [], {}
+        for index in range(3):   # Self-signed: the network's chain check fails for each.
+            key, crt = os.path.join(work, 'k%d' % index), os.path.join(work, 'c%d.pem' % index)
+            subprocess.run([net.openssl, 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+                            '-nodes', '-keyout', key, '-out', crt, '-days', '2', '-subj', '/CN=f%02d' % index],
+                           check=True, capture_output=True)
+            with open(crt, encoding='ascii') as handle:
+                pem = handle.read()
+            certs[cert_fingerprint(pem)] = pem
+            entries.append({'entry': {'v': 1, 'node': 'f%02d' % index, 'seq': 1, 'prev': '0' * 64, 'kind': 'lesson',
+                                      'topic': 'testing', 'text': 'x'}, 'sig': 'A' * 88, 'fp': cert_fingerprint(pem)})
+        message = exchange.parse_message(answer(entries, certs), request=False)
+        calls, real = [], OpenSSL.check_cert
+        with patch.object(OpenSSL, 'check_cert', lambda tool, *args: calls.append(1) or real(tool, *args)):
+            with closing(alice.open()) as db:
+                app = alice.applier(db, fixture.Screenless())
+                self.assertEqual(app.apply_members(app.groups(message['entries']), message['certs']), 0)
+        self.assertEqual(len(calls), 1)
+
+    def test_at_most_40_new_certificates_are_checked_per_message(self):
+        calls = []
+        tool = types.SimpleNamespace(check_cert=lambda network, pem: calls.append(pem) or {'name': pem},
+                                     public_key=lambda pem: 'key')
+        app = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *args: []), tool=tool, network_pem='',
+                                    clock=time.time)
+        budget = {'left': exchange.MAX_NETWORK, 'stopped': False}
+        with patch.object(verify, 'pem_fingerprint_ok', lambda fp, pem: True), \
+                patch.object(store, 'cert', lambda db, fp: None), patch.object(store, 'revoked', lambda db: {}), \
+                patch.object(store, 'save_cert', lambda *args: None):
+            keys = [verify.known_key(app, 'm%02d' % index, 'fp%02d' % index, {'fp%02d' % index: 'm%02d' % index},
+                                     budget) for index in range(exchange.MAX_NETWORK + 5)]
+        self.assertEqual(len(calls), exchange.MAX_NETWORK)
+        self.assertEqual(keys.count('key'), exchange.MAX_NETWORK)
 
 
 if __name__ == '__main__':

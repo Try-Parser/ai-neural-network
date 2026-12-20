@@ -283,7 +283,11 @@ def respond(node, db, message, who, screen):
     if 'offer' in message:   # An older member sends none: nothing is recorded for it.
         store.record_offer(db, name, message['offer'])   # Only the direct, TLS-authenticated caller's own offer.
     entries, certs = exchange.outgoing(db, message['have'], exchange.relay_authors(db, exclude={name}))
-    records, certs = statuses.outgoing(db, statuses.own_record(node, db), name, certs)   # One sign at most.
+    try:
+        own = statuses.own_record(node, db)   # One sign at most.
+    except Exception:   # A status error never cancels the entries: the held records go without the own one.
+        own = None
+    records, certs = statuses.outgoing(db, own, name, certs)
     answer = {'have': store.have(db), 'entries': entries, 'certs': certs,
               'offer': store.own_offer(db, read_config(node.folder)), 'statuses': records}
     return json.dumps(answer, separators=(',', ':')).encode('ascii') + b'\n'

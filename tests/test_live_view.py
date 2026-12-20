@@ -199,6 +199,34 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(client.ask(self.bob, fixture.Screenless())['contacted'], ['hub'])
         self.assertEqual(set(held(self.bob)), {'carol', 'hub'})   # Carol's certificate came in certs.
 
+    def test_a_failing_own_status_never_cancels_the_entries_of_an_exchange(self):
+        hub = self.net.member('hub')
+        fixture.lesson(hub, 'A lesson the hub sends back.')
+        listener = fixture.listen(self, hub, fixture.Screenless())
+        fixture.seeds(self.carol, listener)
+        with patch.object(statuses, '_sign', side_effect=RuntimeError('sign failed')):   # Caller and callee both.
+            self.assertEqual(client.ask(self.carol, fixture.Screenless())['contacted'], ['hub'])
+        with closing(self.carol.open()) as db:
+            lessons = db.execute("SELECT COUNT(*) FROM entries WHERE author='hub' AND kind='lesson'").fetchone()[0]
+        self.assertEqual(lessons, 1)
+        self.assertEqual(held(self.carol), {})
+
+    def test_forged_newer_records_of_one_sender_never_hide_another_senders_genuine_ones(self):
+        send(self.bob, self.alice, [record(self.bob)])
+        send(self.carol, self.alice, [record(self.carol)])
+        mallory, now = self.net.member('mallory'), int(time.time())
+
+        def fake(member):
+            return dict(record(member, at=now + 100), sig=GOOD)   # Newer than the genuine one, signature junk.
+
+        with closing(self.alice.open()) as db:
+            app = self.alice.applier(db, fixture.Screenless())
+            stored = statuses.receive(app, [(mallory.name, [fake(self.bob), fake(self.carol)], {}),
+                                            ('bob', [record(self.bob, at=now + 10), record(self.carol, at=now + 10)],
+                                             {})])
+        self.assertEqual(sorted(stored), ['bob', 'carol'])
+        self.assertEqual(held(self.alice)['bob']['at'], now + 10)
+
 
 class LineTests(unittest.TestCase):
     def test_older_lines_extra_keys_other_kinds_and_status_entries(self):
@@ -253,7 +281,7 @@ class LineTests(unittest.TestCase):
         line = json.dumps({'v': 1, 'to': 'bob', 'have': {}, 'entries': entries, 'certs': certs,
                            'offer': fixture.OFF, 'statuses': records}, separators=(',', ':')).encode()
         self.assertLessEqual(len(line) + 1, exchange.MAX_LINE)
-        self.assertGreater(len(entries), 100)
+        self.assertEqual(len(entries), 200)   # Every lesson fits beside the 19 records.
         self.assertIsNotNone(exchange.parse_message(line, request=True))
         self.assertIsNotNone(bob)
 
@@ -293,6 +321,15 @@ class CostTests(unittest.TestCase):
         self.assertEqual(len(stored), 19)
         self.assertLessEqual(len(self.calls), 19 + 1)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM statuses').fetchone()[0], 19)
+
+    def test_a_failed_sender_falls_back_to_the_next_record_per_name_at_one_failure_per_batch(self):
+        newer = self.records(19, FORGED)
+        for item in newer:
+            item['status']['at'] += 60
+        stored = statuses.receive(self.app, [('mallory', newer, {}), ('alice', self.records(19), {}),
+                                             ('carol', self.records(19, FORGED), {})])
+        self.assertEqual(len(stored), 19)
+        self.assertEqual(len(self.calls), 1 + 19)   # One failure of mallory, then every name from alice.
 
     def test_the_table_keeps_at_most_20_rows_and_drops_stale_ones(self):
         now = int(time.time())

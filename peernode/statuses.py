@@ -100,8 +100,9 @@ def outgoing(db, own, receiver, certs, now=None):
 
 
 def _candidates(app, batches, now):
-    """Cheap checks only (no openssl): the newest record per name across all batches, newer than the held one."""
-    best = {}
+    """Cheap checks only (no openssl): per name, every record newer than the held one, newest first (one per name per
+    message). A forged newer record of one sender must not hide another sender's genuine one."""
+    found = {}
     for index, (_, records, _) in enumerate(batches):
         seen = set()
         for position, record in enumerate(records):
@@ -112,24 +113,41 @@ def _candidates(app, batches, now):
             seen.add(name)
             if name == app.own or not now - STALE <= at <= now + AHEAD:
                 continue
-            if name not in best or best[name][2]['status']['at'] < at:
-                best[name] = (index, position, record)
+            found.setdefault(name, []).append((at, index, position, record))
     stored = {row['name']: row['at'] for row in app.db.execute('SELECT name, at FROM statuses')}
-    fresh = [item for name, item in best.items() if item[2]['status']['at'] > stored.get(name, -1)]
-    return sorted(fresh, key=lambda item: (item[0], item[1]))
+    result = {}
+    for name, items in found.items():
+        newer = [item for item in items if item[0] > stored.get(name, -1)]
+        newer.sort(key=lambda item: (-item[0], item[1], item[2]))
+        if newer:
+            result[name] = newer
+    return result
+
+
+def _next(candidates, failed):
+    """(name, (at, index, position, record)) of the record to check next: for each name its newest candidate from a
+    batch that has not failed, taken in message order; None when nothing is left."""
+    best = None
+    for name, items in candidates.items():
+        item = next((item for item in items if item[1] not in failed), None)
+        if item is not None and (best is None or item[1:3] < best[1][1:3]):
+            best = (name, item)
+    return best
 
 
 def receive(app, batches, now=None):
     """Verify and store status records; batches are (sender, records, certs) of one message, or of every answer
-    of one call (merged, newest per name). A certificate or signature failure drops that sender's other records.
-    At most 19 records are stored per call; returns the names stored."""
+    of one call (merged). Per name the newest record is checked first; a certificate or signature failure drops that
+    sender's other records and its names fall back to their next newest record from another sender. At most 19
+    records are stored and at most one failure per batch is paid per call; returns the names stored."""
     now = int(app.clock() if now is None else now)
     revoked, failed, stored = store.revoked(app.db), set(), []
-    for index, _, record in _candidates(app, batches, now):
-        if index in failed:
-            continue
-        if len(stored) >= MAX_STATUSES:
+    candidates = _candidates(app, batches, now)
+    while len(stored) < MAX_STATUSES:
+        chosen = _next(candidates, failed)
+        if chosen is None:
             break
+        name, (_, index, _, record) = chosen
         status, fp = record['status'], record['fp']
         certs = batches[index][2]
         try:
@@ -138,8 +156,9 @@ def receive(app, batches, now=None):
         except PeerError:
             good = False
         if not good:
-            failed.add(index)   # Ends the status part of that message.
+            failed.add(index)   # Ends the status part of that message; its names try their next record.
             continue
+        del candidates[name]
         with store.transaction(app.db):
             app.db.execute('INSERT OR REPLACE INTO statuses(name, at, fp, record) VALUES(?,?,?,?)',
                            (status['name'], status['at'], fp, compact(record)))

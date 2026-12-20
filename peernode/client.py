@@ -127,7 +127,10 @@ def ask(node, screen=None, mine=None, deadline_seconds=DEADLINE):
     with closing(db):
         targets = candidates(node, db, mine)
         revoked = store.revoked(db)
-        own = statuses.own_record(node, db) if targets else None   # One sign per call, none while idle.
+        try:
+            own = statuses.own_record(node, db) if targets else None   # One sign per call, none while idle.
+        except Exception:   # A status error never cancels the exchange: it goes without the own record.
+            own = None
     context, deadline = client_context(node), time.monotonic() + deadline_seconds
     results = [None] * len(targets)
 

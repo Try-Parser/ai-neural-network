@@ -11,17 +11,25 @@ from .crypto import NETWORK, PeerError, cert_fingerprint
 from .exchange import MAX_NETWORK, canonical, pem_fingerprint_ok
 
 
-def known_key(app, author, fp, certs):
-    """The public key of a certificate valid for this author, or None. A new certificate is checked once."""
+def known_key(app, author, fp, certs, budget=None):
+    """The public key of a certificate valid for this author, or None. A new certificate is checked once. budget
+    (the entries part of one message): at most MAX_NETWORK new certificates are checked, none after the first one
+    that fails."""
     row = store.cert(app.db, fp)
     if row is not None:
         return row['pubkey'] if row['name'] == author else None
     pem = certs.get(fp)
     if not pem or not pem_fingerprint_ok(fp, pem):
         return None
+    if budget is not None:
+        if budget['stopped'] or budget['left'] <= 0:
+            return None
+        budget['left'] -= 1
     try:
         fields = app.tool.check_cert(app.network_pem, pem)
         if fields['name'] != author:
+            if budget is not None:
+                budget['stopped'] = True
             return None
         revoked = store.revoked(app.db)
         others = [r['fp'] for r in app.db.execute('SELECT fp FROM certs WHERE name=? AND fp<>?', (author, fp))]
@@ -29,6 +37,8 @@ def known_key(app, author, fp, certs):
             return None   # A second certificate for a known name waits for the revoke of the first.
         key = app.tool.public_key(pem)
     except PeerError:
+        if budget is not None:
+            budget['stopped'] = True   # A failing new certificate ends the new-certificate checks of the message.
         return None
     store.save_cert(app.db, fp, fields, pem, key, app.clock())
     return key
@@ -83,7 +93,7 @@ def _screened(app, entry):
     return body, False, None
 
 
-def accept_batch(app, author, items, certs):
+def accept_batch(app, author, items, certs, budget=None):
     """Store one author's verified batch; returns how many entries were stored."""
     for earlier, later in zip(items, items[1:]):
         if later[1] != earlier[1] + 1 or later[3] != earlier[2]:
@@ -101,7 +111,7 @@ def accept_batch(app, author, items, certs):
             key, fp = app.network_key(), app.network_fp
         else:
             fp = head[6]
-            key = known_key(app, author, fp, certs)
+            key = known_key(app, author, fp, certs, budget)
             after = store.revoked(db).get(fp)
             if key is None or (after is not None and head[1] > after):
                 return 0
@@ -157,11 +167,11 @@ class Applier:
             accept_batch(self, NETWORK, items, {})
 
     def apply_members(self, groups, certs, sender=None):
-        stored = 0
+        stored, budget = 0, {'left': MAX_NETWORK, 'stopped': False}
         for author, items in groups.items():
             if author in (NETWORK, self.own):
                 continue
             if sender is not None and author != sender:
                 continue   # A pushed member entry must come from the TLS-authenticated caller.
-            stored += accept_batch(self, author, items, certs)
+            stored += accept_batch(self, author, items, certs, budget)
         return stored
