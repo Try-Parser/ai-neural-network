@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Peer node chat</title>
+  <title>Peer chat</title>
   <link rel="stylesheet" href="chat.css">
+  <script src="chat-render.js" defer></script>
   <script src="chat.js" defer></script>
 </head>
 <body>
@@ -12,72 +13,51 @@
       <div class="side-top">
         <p class="brand"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.5"/><circle
           cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 11l7.6-3.9M8.2 13l7.6 3.9"/></svg>
-          <span>Peer chat</span><span id="machine" class="brand-machine"></span></p>
+          <span>Peer chat</span></p>
         <button type="button" id="side-close" class="icon-btn only-narrow" aria-label="Close chats">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
-      <button type="button" id="new-chat" class="btn btn-block"><svg class="icon" viewBox="0 0 24 24"
-        aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
-      <p id="side-busy" class="side-busy" hidden>An answer is being written. Stop it or wait for it to finish to open, start
+      <button type="button" id="new-chat" class="new-chat"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path
+        d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>New chat</button>
+      <p id="side-busy" class="side-busy" hidden>An answer is being written. Stop it or wait for it to end to open, start
         or delete a chat.</p>
-      <h2 id="side-title" class="overline">Your chats</h2>
+      <h2 id="side-title" class="side-title">Chats</h2>
       <ul id="sessions" class="sessions"></ul>
-      <p id="sessions-empty" class="side-empty" hidden>No chats yet. Your first prompt starts one.</p>
+      <p id="sessions-empty" class="side-empty" hidden>No chats yet. Your first message starts one.</p>
       <p class="side-note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14"
-        height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Chats are saved on this machine only.</p>
+        height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Saved on <span id="machine">this
+        machine</span> only.</span></p>
     </aside>
     <div id="scrim" class="scrim" hidden></div>
 
-    <main id="main" class="main" aria-labelledby="chat-title">
+    <main id="main" class="main is-empty" aria-labelledby="chat-title">
       <header class="head">
         <button type="button" id="side-open" class="icon-btn only-narrow" aria-label="Show chats" aria-controls="side"
           aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path
           d="M4 6h16M4 12h16M4 18h16"/></svg></button>
         <h1 id="chat-title">New chat</h1>
-        <button type="button" id="new-chat-top" class="icon-btn only-narrow" aria-label="New chat"><svg
-          class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" id="new-chat-top" class="icon-btn only-narrow" aria-label="New chat"><svg class="icon"
+          viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path
+          d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
       </header>
-      <p id="notice" class="notice" role="alert" hidden></p>
-      <section id="messages" class="messages" aria-label="Conversation">
-        <div id="empty" class="empty">
-          <h2 class="empty-title">What would you like to ask?</h2>
-          <p class="empty-lead">Pick who answers below the prompt box. Each answer appears as it is written.</p>
-          <ul class="choices">
-            <li><button type="button" class="choice" data-target="local"><span class="choice-name">This
-              machine</span><span class="choice-text">Its AI answers here. Nothing leaves this machine.</span></button></li>
-            <li><button type="button" class="choice" data-target="search"><span class="choice-name">Search shared
-              knowledge</span><span class="choice-text">Lists lessons other machines shared. No AI answer.</span></button></li>
-            <li><button type="button" class="choice" data-target="member"><span class="choice-name">Another
-              machine</span><span class="choice-text">Its AI answers. That machine and its owner read the chat.</span></button></li>
-          </ul>
-        </div>
-      </section>
-      <form id="composer" class="composer">
-        <div class="composer-box">
-          <label for="prompt" class="sr-only">Prompt</label>
-          <textarea id="prompt" rows="2" maxlength="8000" placeholder="Ask something" aria-describedby="prompt-help"></textarea>
-          <div class="composer-row">
-            <div class="pick">
-              <label for="target" class="pick-label">Answer from</label>
-              <select id="target" aria-describedby="target-note"></select>
-            </div>
-            <div class="send-side">
-              <p id="busy-note" class="busy-note" hidden>Chats unlock when this answer ends or you stop it.</p>
-              <button type="submit" id="send" class="btn btn-primary">Send</button>
-            </div>
+      <p id="notice" class="notice col" role="alert" hidden></p>
+      <section id="messages" class="messages" aria-label="Conversation"></section>
+      <div class="dock">
+        <h2 id="hello" class="hello col">What can I help with?</h2>
+        <form id="composer" class="composer col">
+          <div class="box">
+            <label for="prompt" class="sr-only">Message</label>
+            <textarea id="prompt" rows="1" maxlength="8000" placeholder="Ask anything"
+              aria-describedby="prompt-help"></textarea>
+            <button type="submit" id="send" class="send" aria-label="Send" disabled><svg class="icon" viewBox="0 0 24 24"
+              aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
           </div>
-          <p id="target-note" class="target-note"></p>
-          <div class="box-foot">
-            <p id="prompt-help" class="help"><span class="keys">Enter to send · Shift+Enter for a new line</span><span
-              id="count" class="count" hidden></span></p>
-            <div class="others">
-              <p id="others"></p>
-              <details id="others-more" hidden><summary id="others-sum"></summary><p id="others-list"></p></details>
-              <button type="button" id="refresh" class="btn btn-quiet">Check again</button>
-            </div>
-          </div>
-        </div>
-      </form>
+          <p id="busy-note" class="busy-note" hidden>Chats unlock when this answer ends or you stop it.</p>
+          <p id="prompt-help" class="help"><span class="keys">Enter to send, Shift+Enter for a new line. </span>This
+            machine answers when it can; if not, another machine in your network reads this chat and
+            answers.<span id="count" class="count" hidden></span></p>
+        </form>
+      </div>
       <p id="live" class="sr-only" role="status" aria-live="polite"></p>
     </main>
   </div>
@@ -87,7 +67,7 @@
     <p id="confirm-text" class="dialog-text"></p>
     <div class="dialog-actions">
       <button type="button" id="confirm-cancel" class="btn">Cancel</button>
-      <button type="button" id="confirm-ok" class="btn btn-primary"></button>
+      <button type="button" id="confirm-ok" class="btn btn-danger"></button>
     </div>
   </dialog>
 </body>

@@ -103,9 +103,16 @@ class ChatTests(unittest.TestCase):
             chat.Server(self.alice.folder, self.port, ROOT / 'peernode.py')
 
     def test_page_script_uses_textcontent_only_and_removes_the_key_from_the_address(self):
+        for name in ('chat.js', 'chat-render.js'):
+            with self.subTest(name):
+                text = (ROOT / 'peernode' / 'web' / name).read_text(encoding='utf-8')
+                for markup in ('innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write'):
+                    self.assertNotIn(markup, text)
+                self.assertLess(len(text.splitlines()), 500)
+                status, headers, body = self.request('/' + name, key=False)
+                self.assertEqual((status, headers.get('Content-Type'), body),
+                                 (200, 'text/javascript; charset=utf-8', text.encode('utf-8')))
         script = (ROOT / 'peernode' / 'web' / 'chat.js').read_text(encoding='utf-8')
-        self.assertNotIn('innerHTML', script)
-        self.assertNotIn('outerHTML', script)
         self.assertIn('history.replaceState', script)
         self.assertIn('sessionStorage', script)
         self.assertIn("'X-Peer-Chat-Key'", script)
@@ -193,6 +200,11 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q', 'other': 1})[0], 400)
         with closing(self.server.sessions.connect()) as db:
             self.assertEqual(self.server.sessions.listing(db), [])
+        script = (ROOT / 'peernode/web/chat.js').read_text(encoding='utf-8')
+        self.assertNotIn('target:', script)
+        self.assertNotIn('/api/refresh', script)
+        page = (ROOT / 'peernode/web/chat.html').read_text(encoding='utf-8')
+        self.assertNotIn('<select', page)
 
 if __name__ == '__main__':
     unittest.main()
