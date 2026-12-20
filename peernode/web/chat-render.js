@@ -32,27 +32,32 @@ function tag(text) {
   return node;
 }
 
-// Who answered: this machine by its own name, another machine by its name; "AI" only on AI text.
-function answeredBy(name, local) {
-  return 'Answered by ' + name + (local ? ' (this machine)' : '');
-}
+const named = (name, here) => name + (name === here ? ' (this machine)' : '');
 
+// Who read the chat and who answered: every machine the stream named (a member reads the whole chat even when it
+// answers busy), the one that wrote the text last; "AI" only on AI text. After a reload only the answerer is known.
 function caption(node, message, here) {
   const line = node.querySelector('.msg-who');
+  const others = (message.sent || []).filter((name) => name !== message.machine).map((name) => named(name, here));
+  const also = node.querySelector('.msg-also');
+  also.textContent = message.role === 'search' && others.length ? 'Also sent to ' + others.join(', ') : '';
+  also.hidden = !also.textContent;
   line.replaceChildren();
   if (message.role === 'search') {
-    line.append(icon(ICONS.search), 'Search results', tag('untrusted, not an AI answer'));
+    line.append(icon(ICONS.search), 'Found in your network', ' · ', tag('not an AI answer, not checked'));
     return;
   }
-  const local = message.machine === here;
-  if (!message.machine) {   // No machine wrote a word: the live stream never named one.
-    line.textContent = message.status ? 'No answer' : 'Finding a machine to answer...';
-  } else if (!message.text && message.status && message.status !== 'ok') {
-    line.textContent = 'No answer from ' + message.machine + (local ? ' (this machine)' : '');
+  const sentTo = others.length ? 'Also sent to ' + others.join(', ') + '; ' : '';
+  if (message.machine && (message.text || !message.status || message.status === 'ok')) {
+    line.append(sentTo + (sentTo ? 'answered' : 'Answered') + ' by ' + named(message.machine, here));
+  } else if (message.machine) {   // An older stored row: the machine that wrote no text.
+    line.textContent = 'No answer from ' + named(message.machine, here);
+  } else if (others.length) {   // Members read the chat; none wrote a word.
+    line.textContent = 'Sent to ' + others.join(', ') + (message.status ? '; no answer' : '');
   } else {
-    line.append(answeredBy(message.machine, local));
+    line.textContent = message.status ? 'No answer' : 'Finding a machine to answer...';
   }
-  if (message.text) line.append(tag('AI'));
+  if (message.text) line.append(' · ', tag('AI'));
 }
 
 function article(message, here) {
@@ -69,16 +74,24 @@ function article(message, here) {
     return node;
   }
   node.className = 'msg ' + (message.role === 'search' ? 'msg-search' : 'msg-ai');
+  const label = document.createElement('h3');
+  label.className = 'sr-only';
+  label.textContent = 'Answer';
+  const also = document.createElement('p');   // Above the search card: the members that read the chat.
+  also.className = 'msg-also';
+  const body = document.createElement('div');
+  body.className = 'msg-body';
   const who = document.createElement('p');
   who.className = 'msg-who';
-  node.append(who, text);
+  body.append(who, text);
+  node.append(label, also, body);
   caption(node, message, here);
   return node;
 }
 
-// A stored row as the page draws it: 'local' answers carry this machine's name.
+// A stored row as the page draws it: 'local' answers carry this machine's name; 'auto' is a row no machine wrote.
 function fromRow(row, here) {
-  const machine = row.role === 'assistant' ? (row.target === 'local' ? here : row.target) : '';
+  const machine = row.role === 'assistant' && row.target !== 'auto' ? (row.target === 'local' ? here : row.target) : '';
   return {role: row.role, machine, text: row.text, status: row.status};
 }
 

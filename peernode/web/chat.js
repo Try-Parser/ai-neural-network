@@ -182,7 +182,7 @@ async function send(text) {
     updateCount();
   }
   page.messages.push({role: 'user', text});
-  const answer = {role: 'assistant', machine: '', text: '', status: null};
+  const answer = {role: 'assistant', machine: '', sent: [], text: '', status: null};
   page.messages.push(answer);
   renderMessages();
   const node = $('messages').lastElementChild;
@@ -217,10 +217,9 @@ async function send(text) {
           history.pushState({s: item.id}, '', '/?s=' + item.id);
           $('chat-title').textContent = text.split(/\s+/).filter(Boolean).join(' ').slice(0, 60);   // As the server titles it.
           loadSessions().catch(() => {});   // The new chat shows in the list at once (its rows stay locked).
-        } else if (item.t === 'machine') {
-          answer.machine = item.name;
+        } else if (item.t === 'machine') {   // Named before each try: it reads the chat even if it answers busy.
+          answer.sent.push(item.name);
           caption(node, answer, here());
-          say(answeredBy(item.name, item.name === here()));
         } else if (item.t === 'search') {
           answer.role = 'search';
           node.className = 'msg msg-search';
@@ -229,7 +228,10 @@ async function send(text) {
           const first = !answer.text;
           answer.text += item.d;
           textBox.textContent = answer.text;
-          if (first) caption(node, answer, here());   // "AI" appears with the first AI text.
+          if (first) {   // The last machine named wrote it; "AI" appears with the first AI text.
+            if (answer.role !== 'search') answer.machine = answer.sent[answer.sent.length - 1] || '';
+            caption(node, answer, here());
+          }
           $('messages').scrollTop = $('messages').scrollHeight;
         } else if (item.t === 'done') {
           answer.status = item.status;
