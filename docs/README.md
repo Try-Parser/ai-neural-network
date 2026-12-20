@@ -151,7 +151,7 @@ answered is shown:
 
 | Order | Who answers |
 | --- | --- |
-| 1 | This machine, when its assistant is Claude, it is not at a usage limit and no other run is going: your own Claude Code answers with the peer-node search as its only tool |
+| 1 | This machine, when its assistant is Claude, it is not at a usage limit and no other run is going: your own Claude Code answers as you run it yourself, with your settings, tools, MCP servers, CLAUDE.md and permission rules, plus the peer-node search, in your home folder |
 | 2 | Otherwise up to 3 members whose last offer was open (at most 15 minutes old; the exchange that refreshes the offers runs only when no fresh open member exists), tried in random order within one 190 s deadline for the whole send. A member answering busy, limited or off before any text (it has already received the whole chat), or one that cannot be reached, is skipped; an answer that fails after its first text, or a deadline that runs out, is not sent anywhere else. A prompt over 60 KiB as escaped JSON is never sent to a member |
 | 3 | If none answered: "No machine can answer right now. Here is what the network knows" (or "This message is too long to send to another machine. Here is what the network knows."), the `ask_peers` search of your cache, listed as untrusted data; no model runs |
 
@@ -163,8 +163,11 @@ Setup is terminal-only:
 - `accept on [--daily N]` lets members send prompts to this machine (off by default; 20 a day unless `N` 1-500
   says otherwise); `accept off` stops it. Only a listening (`share`) machine can receive prompts. `serve` reads the
   switch at each prompt, so no restart is needed.
-- A run uses `--restricted`, no built-in tool, no user or project settings, hooks, CLAUDE.md or memory, and no other
-  MCP server, no git instructions or git status (git looks for no repository at or above the data folder); the run is
+- Your own prompts (typed on this machine's page and answered by this machine) run your own Claude Code with your
+  settings, tools and permission rules, in your home folder, plus the peer-node `ask_peers` search; as with your own
+  `claude -p`, a tool call your rules would ask about is refused (there is no one to answer the question).
+- A prompt from another machine stays locked down: its run uses `--restricted`, no built-in tool, no user or
+  project settings, hooks, CLAUDE.md or memory, and no other MCP server, no git instructions or git status (git looks for no repository at or above the data folder); the run is
   stopped if Claude Code reports any other tool, a skill, a slash command, a plugin that is not built in or another
   MCP server. On Windows only the native `claude.exe` is accepted (not an npm `claude.cmd` wrapper). A login that comes from an `apiKeyHelper` in your user settings cannot run (user settings are not loaded).
 - A machine is limited after Claude Code reports a usage or spend limit (until the reset it names, else 60 minutes) or
@@ -172,8 +175,8 @@ Setup is terminal-only:
   was read wrongly). A limited or `off` machine refuses prompts at once and keeps
   exchanging and serving knowledge. Each machine tells its direct peers its own state in every exchange (open,
   limited, off; older than 15 minutes reads unknown); a send with no fresh open offer runs one exchange first.
-- One assistant run at a time per machine, shared by your page and delegated prompts; 180 s per answer. The host keeps
-  counts only (served per member per day), never prompt or answer text.
+- One assistant run at a time per machine, shared by your page and delegated prompts; 180 s per delegated answer,
+  600 s for your own. The host keeps counts only (served per member per day), never prompt or answer text.
 
 ## Content safety
 
@@ -215,6 +218,10 @@ owner revokes it. The `review` terminal check is met by any program of your user
 assistant with shell access counts as you there), and such a program can also edit the learning file directly: the
 check keeps a model's tool call from deciding, not your own programs.
 
+Your own prompts: answers from other machines earlier in the chat are part of what your own Claude Code reads, and a
+hostile answer can try to steer a run that has your tools; your own permission rules decide every tool call, the same
+as when you paste text into your own Claude Code, and nothing else does (R72).
+
 Delegated prompts: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
 (do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name
 and home folder path from answers (`accept on` says so every time). A plan with paid usage credits never reports a
@@ -228,7 +235,7 @@ another wording counts as a failed run, an unreadable reset time as 60 minutes; 
 that form is not proven yet. Only an error result's own text counts (never a turn-limit error, never a line the model
 streamed), so an answer cannot mark the host limited; a real limit that arrives as a model-written line counts as
 failed. A service stop that ends the node without running its stop code (a Windows task stop) can leave a running
-answer's Claude Code going until it finishes by itself (at most 6 turns); Ctrl+C and a Linux service stop end it.
+answer's Claude Code going until it finishes by itself (a delegated answer at most 6 turns); Ctrl+C and a Linux service stop end it.
 When the data folder sits inside a git repository, a run is still told that it runs in one (no branch, status or commit
 text reaches it; probed at 2.1.281). Any program of your user can read `chat.sqlite3`, and the page key while `chat` runs; after `chat` stops,
 another local program can take its port, so close the tab. The restriction rests on Claude Code's flags at 2.1.281;

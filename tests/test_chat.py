@@ -152,14 +152,27 @@ class ChatTests(unittest.TestCase):
     def test_local_answer_streams_in_order_is_stored_and_carries_the_chat(self):
         environ, record, _ = fc.plan(self, [fc.init_event(), fc.text('Hello'), fc.text(', world'),
                                             fc.result('Hello, world')])
-        with patch.dict(os.environ, FAKE_CLAUDE_PLAN=environ['FAKE_CLAUDE_PLAN']):
+        runs, real = [], assistant.OwnRun
+
+        def own_run(*args, **options):
+            runs.append(real(*args, **options))
+            return runs[-1]
+
+        with patch.dict(os.environ, FAKE_CLAUDE_PLAN=environ['FAKE_CLAUDE_PLAN']), \
+                patch.object(chat.assistant, 'OwnRun', own_run), \
+                patch.object(chat.assistant, 'Run', side_effect=AssertionError('an own prompt got the locked run')):
             first = self.send('first prompt')
             self.assertEqual([line['t'] for line in first], ['session', 'machine', 'text', 'text', 'done'])
             self.assertEqual(first[1], {'t': 'machine', 'name': 'alice'})
             self.assertEqual([line.get('d') for line in first if line['t'] == 'text'], ['Hello', ', world'])
             self.assertEqual(first[-1], {'t': 'done', 'status': 'ok'})
             self.send('second prompt', session=first[0]['id'])
-        carried = json.loads(record.read_text(encoding='utf-8'))['stdin']
+        seen = json.loads(record.read_text(encoding='utf-8'))
+        carried = seen['stdin']
+        self.assertEqual([(run.deadline, run.folder) for run in runs], [(600.0, str(Path.home()))] * 2)
+        self.assertEqual(Path(seen['cwd']).resolve(), Path.home().resolve())   # The owner's own Claude Code:
+        self.assertIn('--append-system-prompt', seen['argv'])
+        self.assertFalse({'--restricted', '--strict-mcp-config', '--tools', '--settings'} & set(seen['argv']))
         self.assertIn('Owner: first prompt', carried)
         self.assertIn('Answer from alice: Hello, world', carried)
         self.assertTrue(carried.endswith('New prompt:\nsecond prompt'))
@@ -179,7 +192,7 @@ class ChatTests(unittest.TestCase):
         with closing(self.alice.open()) as db:
             limited = int(db.execute("SELECT value FROM meta WHERE key='limited_until'").fetchone()[0])
         self.assertGreater(limited, time.time())
-        with patch.object(chat.assistant, 'Run', side_effect=AssertionError('a limited machine started a run')):
+        with patch.object(chat.assistant, 'OwnRun', side_effect=AssertionError('a limited machine started a run')):
             self.assertEqual(self.send('z')[1]['t'], 'search')
         with closing(self.alice.open()) as db:
             store.clear_limited(db)

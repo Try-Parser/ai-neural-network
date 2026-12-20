@@ -452,15 +452,16 @@ class Handler(BaseHTTPRequestHandler):
         emit({'t': 'done', 'status': status, **({'until': until} if until else {})})
 
     def local(self, member, prompt, on_text, stopped):
-        """This machine's Claude Code, one run at a time per machine (shared with delegated prompts)."""
+        """This machine's Claude Code as the owner runs it himself (section 18.3a), one run at a time per machine (shared
+        with delegated prompts, which stay locked down in server.py)."""
         found = member.config.get('assistant') or {}
         if found.get('kind') != 'claude':
             return 'off', None
         with lock.try_hold(member.folder / assistant.RUN_LOCK) as held:
             if not held:
                 return 'busy', None
-            run = assistant.Run(assistant.command(found), assistant.mcp_command(self.server.script, member.folder),
-                                member.folder / assistant.RUN_FOLDER, prompt)
+            run = assistant.OwnRun(assistant.command(found), assistant.mcp_command(self.server.script, member.folder),
+                                   prompt)
             self.server.run, sent = run, 0
             try:
                 with closing(run.events(stopped=stopped)) as chunks:
