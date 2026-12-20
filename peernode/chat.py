@@ -9,13 +9,16 @@ from contextlib import closing, contextmanager
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import secrets
 import select
 import socket
 import sqlite3
+import sys
 import threading
 import time
+import webbrowser
 
 from . import assistant, client, lock, pick, store, tools, web
 from .crypto import PeerError
@@ -480,14 +483,29 @@ class Handler(BaseHTTPRequestHandler):
             return run.status, run.until
 
 
-def serve(folder, port, script, out=print):
+def serve(folder, port, script, out=print, open_page=False):
     assistant.exit_on_stop_signals()   # A closed terminal (SIGHUP) or kill (SIGTERM) still runs the finally below.
     server = Server(folder, port, script)
-    out('Chat page: http://127.0.0.1:%d/#k=%s\n(Ctrl+C stops it; close the tab when it stops.)' % (
-        server.port, server.key), flush=True)
+    address = 'http://127.0.0.1:%d/#k=%s' % (server.port, server.key)
+    out('Chat page: %s\n(Ctrl+C stops it; close the tab when it stops.)' % address, flush=True)
     try:
+        if open_page:   # The socket already listens; the key goes only to the browser, never to a file or log.
+            open_in_browser(address, out)
         server.serve_forever(poll_interval=5)   # The stdlib loop wakes every 5 s to see a stop request.
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+
+
+def open_in_browser(address, out):
+    """Only where a window can open: on a Linux server or over SSH the stdlib would start a text browser in this
+    terminal (lynx, w3m) and wait for it, so the page would never start."""
+    shown = False
+    if sys.platform in ('win32', 'darwin') or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'):
+        try:
+            shown = webbrowser.open(address)
+        except Exception:   # No error text is printed: it could repeat the address.
+            shown = False
+    if not shown:
+        out('Could not open a browser here: open the address above yourself.', flush=True)

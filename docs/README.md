@@ -143,7 +143,9 @@ checks, read-only, counts only, no form, refreshed on open and on Refresh.
 `peernode.py chat [--port N]` serves a chat page on `http://127.0.0.1:8788/` until Ctrl+C: a list of saved chats,
 New chat, the conversation, a prompt box and the answer streamed as it is written. Chats are kept only on this machine
 in `chat.sqlite3` in the data folder (at most 500 chats, 200 messages each, 50 MB; nothing is deleted for you).
-Each start prints the page address with a new key after `#k=`; open that address, and close the tab when `chat` stops.
+Each start makes a new key (after `#k=` in the address), prints the address and opens it in your default browser;
+`--no-open` only prints it (servers, SSH), and a line says so when no browser opens. For a fresh page run `chat`
+again; a tab left open from an earlier start picks up the new link pasted into it. Close the tab when `chat` stops.
 Answers and the search card are drawn as Markdown (headings, lists, code, tables, quotes, links) by the page itself,
 offline; links open only for `http://` and `https://` addresses without a user name or backslash, images show their
 alt text, and your own messages stay plain text. A very large table, or very many emphasis marks, is drawn partly as

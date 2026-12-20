@@ -251,7 +251,7 @@ def cmd_accept(args):
 
 
 def cmd_chat(args):
-    return chat.serve(args.folder, args.port, SCRIPT)
+    return chat.serve(args.folder, args.port, SCRIPT, open_page=not args.no_open)
 
 
 def cmd_review(args):
@@ -326,6 +326,7 @@ def parser():
     item.set_defaults(run=cmd_accept)
     item = sub.add_parser('chat')
     item.add_argument('--port', type=int, default=8788)
+    item.add_argument('--no-open', action='store_true', help='print the address only (servers, SSH)')
     item.set_defaults(run=cmd_chat)
     item = sub.add_parser('mcp')
     item.add_argument('--chat', action='store_true', help=argparse.SUPPRESS)
