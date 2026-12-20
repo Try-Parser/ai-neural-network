@@ -1,0 +1,3 @@
+#!/bin/sh
+# DEMO ONLY: stands in for the Claude Code CLI in the containers (no login, no model).
+exec python3 -I -B /release/tests/fake_claude.py "$@"

@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 APP = '/data/.local/share/peer-node/app/peernode.py'
@@ -57,6 +59,39 @@ def mcp(service, *calls):
 
 def step(text):
     print('\n== ' + text, flush=True)
+
+
+CHAT = 'http://127.0.0.1:8789'
+
+
+def chat_key():
+    for _ in range(30):
+        found = re.findall(r'#k=([A-Za-z0-9_-]{20,})', subprocess.run(
+            ['docker', 'compose', 'logs', 'alice'], cwd=HERE, capture_output=True, text=True).stdout)
+        if found:
+            return found[-1]
+        time.sleep(2)
+    raise SystemExit('the chat page of alice did not start')
+
+
+def chat(key, path, body=None):
+    """One call to alice's chat page from the host, as the page makes it (key header, same Origin)."""
+    headers = {'X-Peer-Chat-Key': key}
+    data = None
+    if body is not None:
+        headers.update({'Origin': CHAT, 'Content-Type': 'application/json'})
+        data = json.dumps(body).encode()
+    with urllib.request.urlopen(urllib.request.Request(CHAT + path, data=data, headers=headers), timeout=60) as reply:
+        raw = reply.read().decode()
+    return [json.loads(line) for line in raw.splitlines()] if path == '/api/send' else json.loads(raw)
+
+
+def ask(key, text, target, session=None):
+    lines = chat(key, '/api/send', {'session': session, 'text': text, 'target': target})
+    answer = ''.join(line.get('d', '') for line in lines if line['t'] == 'text')
+    done = lines[-1]
+    print('  to %-7s -> %-8s %s' % (target, done['status'], answer.strip().replace('\n', ' | ')[:150]))
+    return lines[0]['id']
 
 
 def main():
@@ -107,9 +142,33 @@ def main():
     step('bob: the owner uses one incoming lesson in its learning file')
     driven('bob', ['review'], ['u', 's', 's'])
     print(exec_in('bob', ['cat', '/data/notes/peer-lessons.md']).strip())
+    step('alice, hub and bob: assistant claude (the DEMO stand-in for Claude Code is on PATH)')
+    for name in ('alice', 'hub', 'bob'):
+        print('  %s: %s' % (name, exec_in(name, NODE + ['assistant', 'claude']).strip()))
+    step('hub and bob turn accept on at their terminals (the warnings print every time)')
+    for name in ('hub', 'bob'):
+        print('\n'.join('  ' + line for line in exec_in(name, NODE + ['accept', 'on']).strip().splitlines()))
+    step('bob also listens (only a listening machine can receive prompts); bob exchanges once so hub learns it')
+    print('  ' + exec_in('bob', NODE + ['share', '--mode', 'public', '--host', 'bob', '--port', '7702']).splitlines()[0])
+    exec_in('bob', ['python', '-c', 'import socket,time\nfor _ in range(30):\n    try:\n        socket.create_connection(("bob",7702),1).close();break\n    except OSError: time.sleep(1)'])
+    mcp('bob', ('ask_peers', {'query': 'test'}))
+    step('alice: the chat page (driven here through its own API, as the page does)')
+    key = chat_key()
+    for _ in range(2):
+        state = chat(key, '/api/refresh', {})
+    print('  targets:', ', '.join('%(value)s (%(state)s)' % item for item in state['targets']), '| default:', state['default'])
+    session = ask(key, 'How should I start a change?', 'local')
+    ask(key, 'What would you add?', 'hub', session)
+    ask(key, 'And you, bob?', 'bob', session)
+    ask(key, 'Again, bob?', 'bob', session)
+    ask(key, 'test change review', 'search', session)
+    print('  bob is limited for prompts but still serves knowledge: the search above exchanged with it.')
+    print('  sessions kept on alice:', [item['title'] for item in chat(key, '/api/sessions')['sessions']])
     step('alice: status (the same report the status page shows)')
     print(exec_in('alice', NODE + ['status']).strip())
-    print('\nStatus page of alice: http://127.0.0.1:8788/   Stop: docker compose down -v')
+    print('\nStatus page of alice: http://127.0.0.1:8788/')
+    print('Chat page of alice:   %s/#k=%s' % (CHAT, key))
+    print('Stop: docker compose down -v')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 # DEMO ONLY: four peer nodes on one Docker network. See README.md in this folder.
 # Each container installs the node from the release tree (/release, read-only) with `peernode.py install` and then
 # runs only the installed copy. The status page of alice is published to host loopback only: http://127.0.0.1:8788/
+# and its chat page on http://127.0.0.1:8789/ (the address with its key is printed by run_demo.py).
 name: peer-node-demo
 
 x-node: &node
@@ -8,6 +9,7 @@ x-node: &node
   image: peer-node-demo:latest
   environment:
     HOME: /data
+    PATH: /data/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
   networks: [peers]
   command: ["python", "-I", "-B", "/release/demo/node_start.py", "idle"]
   restart: unless-stopped
@@ -21,17 +23,21 @@ services:
     <<: *node
     hostname: hub
     volumes: [..:/release:ro, exchange:/exchange, hub-data:/data]
+    environment: {HOME: /data, PATH: "/data/bin:/usr/local/bin:/usr/bin:/bin", FAKE_CLAUDE_PLAN: /release/demo/plans/hub.json}
     command: ["python", "-I", "-B", "/release/demo/node_start.py", "serve"]
   alice:
     <<: *node
     hostname: alice
     volumes: [..:/release:ro, exchange:/exchange, alice-data:/data]
+    environment: {HOME: /data, PATH: "/data/bin:/usr/local/bin:/usr/bin:/bin", FAKE_CLAUDE_PLAN: /release/demo/plans/alice.json}
     command: ["python", "-I", "-B", "/release/demo/node_start.py", "web"]
-    ports: ["127.0.0.1:8788:8788"]
+    ports: ["127.0.0.1:8788:8788", "127.0.0.1:8789:8789"]
   bob:
     <<: *node
     hostname: bob
     volumes: [..:/release:ro, exchange:/exchange, bob-data:/data]
+    environment: {HOME: /data, PATH: "/data/bin:/usr/local/bin:/usr/bin:/bin", FAKE_CLAUDE_PLAN: /release/demo/plans/bob.json}
+    command: ["python", "-I", "-B", "/release/demo/node_start.py", "serve"]
 
 volumes:
   exchange:

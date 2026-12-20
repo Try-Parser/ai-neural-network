@@ -10,9 +10,12 @@ runs unattended.
 | Container | Role |
 | --- | --- |
 | `keyholder` | Holds the network key (passphrase from `demo.env`); a member that connects outward |
-| `hub` | Listener in `public` mode on `hub:7700`; containers have no systemd, so its start script runs the installed `serve` once it is shared (`share` still writes the systemd user unit) |
-| `alice` | Member that connects outward; runs `status --web --port 8788`, relayed by the demo-only `forward.py` |
-| `bob` | Member that connects outward |
+| `hub` | Listener in `public` mode on `hub:7700`; containers have no systemd, so its start script runs the installed `serve` once it is shared (`share` still writes the systemd user unit); `accept on` |
+| `alice` | Member that connects outward; runs `status --web --port 8788` and `chat --port 8789`, relayed by the demo-only `forward.py` |
+| `bob` | Listener on `bob:7702` with `accept on`, whose stand-in assistant reports a usage limit, so it refuses prompts and keeps serving knowledge |
+
+No container has a real Claude Code login: `claude` on their `PATH` is the DEMO ONLY stand-in `demo/claude`, which
+runs `tests/fake_claude.py` with the container's plan in `demo/plans/` (it prints recorded-style events; no model).
 
 Run from this folder (Docker Desktop or Docker Engine with Compose):
 
@@ -22,7 +25,9 @@ python run_demo.py
 ```
 
 Then open the status page of `alice`: http://127.0.0.1:8788/ (published to host loopback only; the page itself
-binds the container's loopback, `forward.py` relays the same port and keeps the Host header).
+binds the container's loopback, `forward.py` relays the same port and keeps the Host header), and its chat page at
+the address `run_demo.py` prints last (http://127.0.0.1:8789/#k=...): a local answer, a prompt delegated to `hub`,
+`bob` limited, a shared-knowledge search, all in one saved chat.
 
 Look around (the installed copy lives in `/data/.local/share/peer-node/app`, the data in `/data/.peer-node`):
 
