@@ -148,6 +148,33 @@ class TableTests(unittest.TestCase):
         self.assertIsNone(steps.check(P + 'navigate', {'url': 'http://example.com:%d/' % CHAT_PORT}, PORTS)[0])
         self.assertEqual(steps.check(P + 'navigate', {'url': 'http://[::1'}, PORTS)[0], steps.BAD_URL)
 
+    def test_urls_chrome_reads_differently_are_refused_before_parsing(self):
+        for url in ('https://evil.example\\@bank.com/', 'evil.example\\@bank.com/',
+                    'http://127.0.0.1:8788\\@example.com/', 'https://user@example.com:8788/', 'user@example.com/',
+                    'http:user@evil.test/', 'https://fa\u00df.de/', 'https://\u03c2a.gr/', 'https://a%E2%80%8Db.test/',
+                    'https://a%E2%80%8Cb.test/', 'https://a.test/x\ty', 'https://a.test/x\ny', 'https://a.test/\r',
+                    'https://a.test/x\\y'):
+            self.assertEqual(steps.check(P + 'navigate', {'url': url}, PORTS), (steps.BAD_URL, None), ascii(url))
+        self.assertEqual(steps.check(P + 'tabs_create_mcp', {'url': 'evil.example\\@bank.com'}, PORTS)[0],
+                         steps.BAD_URL)
+        self.assertIn('hidden characters', steps.check(P + 'navigate', {'url': 'https://a\u200cb.test/'}, PORTS)[0])
+
+    def test_the_host_shown_is_the_host_chrome_opens(self):
+        # Expected hosts came from WHATWG URL (Node 22 `new URL(u).host` in node:22-bookworm-slim), not this code.
+        for url, host in (
+                ('https://example.com/a?b=1', 'example.com'), ('https://bücher.example/', 'xn--bcher-kva.example'),
+                ('https://a.test', 'a.test'), ('https://example.com/@user', 'example.com'),
+                ('https://EXAMPLE.com/', 'example.com'), ('http://bank.com%2eevil.com/', 'bank.com.evil.com'),
+                ('http://example.com:41234/', 'example.com:41234'), ('http://127.0.0.1:9/', '127.0.0.1:9'),
+                ('http://127.1:9/', '127.0.0.1:9'), ('http://0x7f000001:9/', '127.0.0.1:9'),
+                ('http://2130706433:9/', '127.0.0.1:9'), ('http://0177.0.0.1:9/', '127.0.0.1:9'),
+                ('http://localhost:9/', 'localhost:9'), ('http://localhost.:9/', 'localhost.:9'),
+                ('http://LOCALHOST:9/', 'localhost:9'), ('http://a.localhost:9/', 'a.localhost:9'),
+                ('http://[::1]:9/', '[::1]:9'), ('http://[::ffff:127.0.0.1]:9/', '[::ffff:7f00:1]:9'),
+                ('http://0.0.0.0:9/', '0.0.0.0:9'), ('http://127.0.0.1.:9/', '127.0.0.1:9'),
+                ('http://127%2e0.0.1:9/', '127.0.0.1:9'), ('http://１２７.０.０.１:9/', '127.0.0.1:9')):
+            self.assertEqual(steps.check(P + 'navigate', {'url': url}, PORTS)[1]['lines'][0], ['Open', host], url)
+
     def test_size_acting_field_and_hidden_characters(self):
         self.assertIsNone(steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4000, 'tabId': 1}, PORTS)[0])
         self.assertIn('over 4,000', steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4001}, PORTS)[0])

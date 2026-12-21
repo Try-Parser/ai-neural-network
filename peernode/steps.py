@@ -3,11 +3,13 @@
 check(tool_name, tool_input, ports, last_seen) returns (refusal, None) or (None, card). A card is the step in plain
 words, built only from the tool input (which the model writes, R81); the page shows the exact input under it. Every
 Claude in Chrome tool of Claude Code 2.1.281 is in the table, read-only ones included; a tool outside it, a batch, a
-URL to one of this node's own ports on a loopback host, an input over 64 KiB, an acting field over 4,000 characters
-and text with hidden characters are refused, never shown.
+URL to one of this node's own ports on a loopback host, a URL Chrome's WHATWG parser reads differently from urllib
+(a backslash, tab, CR or LF, a user part before the host, an IDNA deviation character in the host), an input over
+64 KiB, an acting field over 4,000 characters and text with hidden characters are refused, never shown.
 """
 import ipaddress
 import json
+import re
 import unicodedata
 from urllib.parse import unquote, urlsplit
 
@@ -35,6 +37,8 @@ READS = {'get_page_text': 'the page text', 'read_page': 'the page structure', 'f
 OWN_PORT = 'This step reaches this node\'s own page on this computer; the node never approves that.'
 BAD_URL = 'Not an address the node can show; the owner was not asked.'
 DEFAULT_PORT = {'http': 80, 'ws': 80, 'https': 443, 'wss': 443}
+SPLIT_MARKS = ('\\', '\t', '\r', '\n')   # Chrome reads a backslash as / and drops tab, CR, LF.
+DEVIATIONS = ('\u00df', '\u03c2', '\u200c', '\u200d')   # Chrome keeps them in punycode; Python's idna maps them.
 
 
 def is_browser(name):
@@ -96,18 +100,37 @@ def loopback(host):
 
 
 def _display_host(host):
+    """The host as Chrome's WHATWG parser reads it: percent-decoded, a numeric IPv4 form as dotted, an IPv6 literal
+    compressed in brackets, a name in punycode."""
+    name = unicodedata.normalize('NFKC', unquote(host)).lower()
+    if ':' in name:   # urlsplit gives an IPv6 literal without its brackets.
+        try:
+            address = ipaddress.IPv6Address(name)
+        except ValueError:
+            return json.dumps(host)[1:-1]
+        mapped = address.ipv4_mapped   # Python 3.13+ writes these dotted; WHATWG writes two hex groups.
+        return '[%s]' % ('::ffff:%x:%x' % (int(mapped) >> 16, int(mapped) & 0xffff) if mapped else address.compressed)
+    number = _ipv4_number(name[:-1] if name.endswith('.') and len(name) > 1 else name)
+    if number is not None:
+        return str(ipaddress.IPv4Address(number))
     try:
-        return host.encode('idna').decode('ascii')
+        return name.encode('idna').decode('ascii')
     except UnicodeError:
         return json.dumps(host)[1:-1]
 
 
 def _url_card(verb, url, ports):
-    """(refusal, lines) for an address: host apart from the path, in punycode; an own-port loopback URL refused."""
+    """(refusal, lines) for an address: host apart from the path, in punycode; an own-port loopback URL refused, and so
+    is a URL the two parsers read differently (denied before parsing)."""
     if url in ('back', 'forward'):
         return None, [['Go', url]]
+    if any(mark in url for mark in SPLIT_MARKS):
+        return BAD_URL, None
     target = url if '://' in url or url.split(':', 1)[0].lower() in ('javascript', 'data', 'about', 'file', 'chrome') \
         else 'https://' + url
+    authority = re.split(r'[/?#]', target.split('://', 1)[1] if '://' in target else '', maxsplit=1)[0]
+    if '@' in authority or any(mark in unquote(authority) for mark in DEVIATIONS):
+        return BAD_URL, None
     try:
         parts = urlsplit(target)
         host, port = parts.hostname, parts.port
