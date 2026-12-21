@@ -4,6 +4,7 @@ import io
 import json
 import os
 import socket
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -139,13 +140,20 @@ class LimitTests(bf.BrowserCase):
         self.assertNotIn('never', ''.join(item.get('d', '') for item in items if item['t'] == 'text'))
 
     def test_a_card_shown_at_minute_9_still_gets_its_full_10_minutes_and_its_timeout_answer(self):
-        clock, alive = [0.0], []
+        clock, alive, owner_wait = [0.0], [], threading.Event()
         real_run, real_broker = assistant.OwnRun, approval.Broker
 
         class Broker(real_broker):
             def request(self, body):
                 clock[0] = max(clock[0], 540.0)   # The run started at 0; its step comes at minute 9.
                 return super().request(body)
+
+            def _wait(self, ready, seconds):   # Set once the owner wait has read the clock for its 10 minutes.
+                def checked():
+                    if seconds == approval.OWNER_WAIT:
+                        owner_wait.set()
+                    return ready()
+                return super()._wait(checked, seconds)
 
         patches = (patch.object(assistant, 'OwnRun', lambda *a, **k: real_run(*a, clock=lambda: clock[0], **k)),
                    patch.object(approval, 'Broker', lambda *a, **k: Broker(*a, clock=lambda: clock[0], **k)))
@@ -154,6 +162,7 @@ class LimitTests(bf.BrowserCase):
             self.addCleanup(patcher.stop)
 
         def policy(item):
+            self.assertTrue(owner_wait.wait(10))   # The card is shown before the broker starts its wait.
             clock[0] = 540.0 + 599   # 19:59 into the run, 9:59 into the card: both still running.
             time.sleep(2.5)
             alive.append(self.server.broker is not None)
