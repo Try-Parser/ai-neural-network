@@ -315,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     self.wfile.write(json.dumps(item, ensure_ascii=True).encode('ascii') + b'\n')
                     self.wfile.flush()
-                except OSError:
+                except (OSError, ValueError):   # ValueError: the send already ended and closed its response.
                     gone.append(True)   # The page went away (its Stop aborts the fetch): the run is stopped.
                 return not gone
 

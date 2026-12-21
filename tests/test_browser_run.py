@@ -1,5 +1,6 @@
 """Section 21 end to end: the real chat server, the fake CLI asking the real approve tool, the fake Chrome server."""
 from http.client import HTTPConnection
+import io
 import json
 import os
 import socket
@@ -10,7 +11,7 @@ from unittest.mock import patch
 import browser_fixture as bf
 import claude_fixture as fc
 import test_prompts
-from peernode import approval, assistant, browser, client, node as nodes
+from peernode import approval, assistant, browser, chat, client, node as nodes
 
 P = 'mcp__claude-in-chrome__'
 
@@ -165,6 +166,27 @@ class LimitTests(bf.BrowserCase):
         self.assertIn({'t': 'approve-end', 'id': 't1', 'outcome': 'unanswered'}, items)
         self.assertEqual(self.decided(), [approval.deny(approval.NO_ANSWER)])
         self.assertEqual(items[-1], {'t': 'done', 'status': 'ok'})
+
+    def test_a_late_card_line_after_the_send_closed_does_not_break_the_approval_handler(self):
+        emits, handlers, real_send, real_broker = [], [], chat.Handler.send, approval.Broker
+
+        def send(handler, body):
+            handlers.append(handler)
+            return real_send(handler, body)
+
+        def broker(folder, emit, *a, **k):
+            emits.append(emit)
+            return real_broker(folder, emit, *a, **k)
+
+        for patcher in (patch.object(chat.Handler, 'send', send), patch.object(approval, 'Broker', broker)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.plan([fc.init_event(), fc.text('hi'), fc.result('hi')])
+        self.assertEqual(self.send()[-1], {'t': 'done', 'status': 'ok'})
+        closed = io.BytesIO()
+        closed.close()
+        handlers[0].wfile = closed   # The send ended and its response is closed (ValueError on write).
+        self.assertIs(emits[0]({'t': 'approve-end', 'id': 't1', 'outcome': 'unanswered'}), False)
 
 
 class RouteTests(bf.BrowserCase):
