@@ -137,6 +137,35 @@ class LimitTests(bf.BrowserCase):
         self.assertIs(nodes.read_config(self.alice.folder)['browser'], False)
         self.assertNotIn('never', ''.join(item.get('d', '') for item in items if item['t'] == 'text'))
 
+    def test_a_card_shown_at_minute_9_still_gets_its_full_10_minutes_and_its_timeout_answer(self):
+        clock, alive = [0.0], []
+        real_run, real_broker = assistant.OwnRun, approval.Broker
+
+        class Broker(real_broker):
+            def request(self, body):
+                clock[0] = max(clock[0], 540.0)   # The run started at 0; its step comes at minute 9.
+                return super().request(body)
+
+        patches = (patch.object(assistant, 'OwnRun', lambda *a, **k: real_run(*a, clock=lambda: clock[0], **k)),
+                   patch.object(approval, 'Broker', lambda *a, **k: Broker(*a, clock=lambda: clock[0], **k)))
+        for patcher in patches:   # The real OWN_DEADLINE (600) and OWNER_WAIT (600).
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def policy(item):
+            clock[0] = 540.0 + 599   # 19:59 into the run, 9:59 into the card: both still running.
+            time.sleep(2.5)
+            alive.append(self.server.broker is not None)
+            clock[0] = 540.0 + 601   # The card's 10 minutes are up.
+
+        self.plan([fc.init_event(), bf.tool_use('t1', bf.NAV, {'url': 'https://example.com'}), bf.approve('t1'),
+                   fc.text('ok'), fc.result('ok')])
+        items = self.send(policy)
+        self.assertEqual(alive, [True])
+        self.assertIn({'t': 'approve-end', 'id': 't1', 'outcome': 'unanswered'}, items)
+        self.assertEqual(self.decided(), [approval.deny(approval.NO_ANSWER)])
+        self.assertEqual(items[-1], {'t': 'done', 'status': 'ok'})
+
 
 class RouteTests(bf.BrowserCase):
     def test_approval_route_needs_exact_host_and_no_origin_and_approve_needs_the_page_key(self):

@@ -297,6 +297,7 @@ class Run:
         self.on_asked = None   # OwnRun only: called with each ask_machine target the run's model calls.
         self.observer = None   # OwnRun with the browser on: sees every event; False stops the run (section 21).
         self.on_overlong = None   # With the observer: called when a line is too long for it to see.
+        self.waited = None   # With the observer: seconds a card waited for the owner, added to the deadline.
 
     def _argv(self, claude, mcp_command):
         return argv(claude, mcp_command)
@@ -366,7 +367,7 @@ class Run:
                 if self.halted or stopped():
                     self.status = 'stopped'
                     return
-                if self.clock() >= end:
+                if self.clock() >= end + (self.waited() if self.waited is not None else 0):
                     self.status = 'failed'
                     return
                 try:

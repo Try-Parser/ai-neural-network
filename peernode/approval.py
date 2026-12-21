@@ -61,6 +61,7 @@ class Broker:
         self.lock = threading.Condition()
         self.uses, self.browser_ids, self.approved, self.carded = {}, set(), set(), set()
         self.pending, self.refusals, self.closed, self.reason, self.last_seen = None, 0, False, None, {}
+        self.waited_before, self.wait_start = 0.0, None   # Seconds cards waited for the owner (the run's deadline).
 
     def halt(self, reason):
         """The first reason ends the run: told on the page, any waiting card ends unanswered."""
@@ -102,6 +103,11 @@ class Broker:
         if self.switch_off is not None:
             self.switch_off(self.folder)
         self.halt(UNAPPROVED)
+
+    def waited(self):
+        """Seconds a card has waited for the owner in this run, the one waiting now included."""
+        with self.lock:
+            return self.waited_before + (self.clock() - self.wait_start if self.wait_start is not None else 0.0)
 
     def close(self):
         with self.lock:
@@ -152,12 +158,19 @@ class Broker:
             if refusal:
                 return deny(refusal)
             card['nonce'] = secrets.token_hex(16)
+            self.wait_start = self.clock()
             item = {'t': 'approve', 'id': ident, 'nonce': card['nonce'], 'tool': name, 'input': seen_input,
                     'card': shown}
-        if not self.emit(item):   # The page is gone: nobody can answer.
-            return deny(NO_ANSWER)
+        try:
+            if not self.emit(item):   # The page is gone: nobody can answer.
+                return deny(NO_ANSWER)
+            with self.lock:
+                self._wait(lambda: card['answer'] is not None, OWNER_WAIT)
+        finally:
+            with self.lock:
+                self.waited_before += self.clock() - self.wait_start
+                self.wait_start = None
         with self.lock:
-            self._wait(lambda: card['answer'] is not None, OWNER_WAIT)
             answer = card['answer']
             if answer == 'yes':
                 self.approved.add(ident)
