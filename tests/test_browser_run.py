@@ -227,8 +227,19 @@ class RouteTests(bf.BrowserCase):
                                    headers=plain)[0], 200)
         self.assertEqual(self.post('/api/approve', {'id': 't', 'nonce': 'n', 'yes': False})[0], 409)
 
-
-class SwitchOffTests(bf.BrowserCase):
+    def test_an_answer_goes_out_only_once_its_lane_is_free(self):
+        # A handler thread slow to finish after answering must not turn the next approval or answer into a 503.
+        plain = {'Host': '127.0.0.1:%d' % self.server.port, 'Content-Type': 'application/json'}
+        calls = [('/api/approval', {'tool_name': bf.NAV, 'input': {}, 'tool_use_id': 't'}, plain, 200),
+                 ('/api/approve', {'id': 't', 'nonce': 'n', 'yes': False}, None, 409)]
+        original, gate = chat.Handler.finish, threading.Event()
+        self.addCleanup(gate.set)
+        with patch.object(chat.Handler, 'finish', lambda handler: (gate.wait(10), original(handler))):
+            for path, body, headers, status in calls:
+                lane = self.server.lanes[path]
+                self.assertEqual(self.post(path, body, headers=headers)[0], status)
+                self.assertTrue(lane.acquire(blocking=False), path)   # Free while its handler still finishes.
+                lane.release()
     browser_on = False
 
     def test_off_names_no_chrome_and_offers_no_approval(self):

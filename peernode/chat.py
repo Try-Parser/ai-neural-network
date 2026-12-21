@@ -148,11 +148,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             super().finish()
         finally:
-            if getattr(self, 'lane', None) is not None:
-                self.lane.release()
-                self.lane = None
+            self.free_lane()
+
+    def free_lane(self):
+        if getattr(self, 'lane', None) is not None:
+            self.lane.release()
+            self.lane = None
 
     def answer(self, code, body=b'', kind='text/plain; charset=utf-8'):
+        self.free_lane()   # Free before the caller can read the answer: its next request (one approval) finds it free.
         self.send_response(code)
         for name, value in web.HEADERS.items():
             self.send_header(name, value)
