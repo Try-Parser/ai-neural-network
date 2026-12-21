@@ -190,7 +190,6 @@ function showApproval(node, item) {
   lines.className = 'approve-lines';
   for (const [label, value, strong] of shown.lines || []) lines.append(cardLine(label, value, strong));
   if (shown.tab) lines.append(cardLine('Tab', shown.tab));
-  lines.append(cardLine('Tool', item.tool));
   card.append(lines);
   const label = document.createElement('p');
   label.className = 'approve-label';

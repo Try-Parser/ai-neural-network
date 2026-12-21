@@ -39,6 +39,7 @@ BAD_URL = 'Not an address the node can show; the owner was not asked.'
 DEFAULT_PORT = {'http': 80, 'ws': 80, 'https': 443, 'wss': 443}
 SPLIT_MARKS = ('\\', '\t', '\r', '\n')   # Chrome reads a backslash as / and drops tab, CR, LF.
 DEVIATIONS = ('\u00df', '\u03c2', '\u200c', '\u200d')   # Chrome keeps them in punycode; Python's idna maps them.
+NOT_SECURE = 'Not a secure connection'
 
 
 def is_browser(name):
@@ -144,7 +145,8 @@ def _url_card(verb, url, ports):
     path = (parts.path or '/') + ('?' + parts.query if parts.query else '') + ('#' + parts.fragment if parts.fragment
                                                                                 else '')
     shown = _display_host(host) + (':%d' % parts.port if parts.port is not None else '')
-    return None, [[verb, shown], ['Path', path], ['Scheme', parts.scheme]]
+    lines = [[verb, shown], ['Path', path]]
+    return None, lines + ([] if parts.scheme.lower() == 'https' else [['Security', NOT_SECURE]])
 
 
 def _tab(tool_input, last_seen):

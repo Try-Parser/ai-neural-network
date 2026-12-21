@@ -175,6 +175,14 @@ class TableTests(unittest.TestCase):
                 ('http://127%2e0.0.1:9/', '127.0.0.1:9'), ('http://１２７.０.０.１:9/', '127.0.0.1:9')):
             self.assertEqual(steps.check(P + 'navigate', {'url': url}, PORTS)[1]['lines'][0], ['Open', host], url)
 
+    def test_no_tool_row_and_the_scheme_only_when_not_https(self):
+        secure = steps.check(P + 'navigate', {'url': 'https://example.com/'}, PORTS)[1]['lines']
+        plain = steps.check(P + 'navigate', {'url': 'http://example.com/'}, PORTS)[1]['lines']
+        self.assertEqual(secure, [['Open', 'example.com'], ['Path', '/']])
+        self.assertEqual(plain, [['Open', 'example.com'], ['Path', '/'], ['Security', 'Not a secure connection']])
+        render = (ROOT / 'peernode' / 'web' / 'chat-render.js').read_text(encoding='utf-8')
+        self.assertNotIn("cardLine('Tool'", render)
+
     def test_size_acting_field_and_hidden_characters(self):
         self.assertIsNone(steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4000, 'tabId': 1}, PORTS)[0])
         self.assertIn('over 4,000', steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4001}, PORTS)[0])
