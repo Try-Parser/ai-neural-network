@@ -189,6 +189,10 @@ class TableTests(unittest.TestCase):
             self.assertNotIn(focus, render)
         self.assertIn("heading.focus({preventScroll: true})", render)
 
+    def test_the_caption_says_it_waits_for_the_owner(self):
+        render = (ROOT / 'peernode' / 'web' / 'chat-render.js').read_text(encoding='utf-8')
+        self.assertIn("line.textContent = 'Waiting for your approval'", render)
+
     def test_size_acting_field_and_hidden_characters(self):
         self.assertIsNone(steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4000, 'tabId': 1}, PORTS)[0])
         self.assertIn('over 4,000', steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4001}, PORTS)[0])

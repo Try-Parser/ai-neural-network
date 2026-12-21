@@ -244,9 +244,13 @@ async function send(text) {
             caption(node, answer, here());
           }
         } else if (item.t === 'approve') {   // A browser step of this machine's own run waits for the owner.
+          answer.approving = true;
+          caption(node, answer, here());
           showApproval(node, item);
         } else if (item.t === 'approve-end') {
           endApproval(item.id, item.outcome);
+          answer.approving = false;
+          caption(node, answer, here());
         } else if (item.t === 'note') {   // The run was stopped by the browser rules: said here and on the card.
           answer.reason = item.d;
           notice(item.d);
@@ -266,6 +270,7 @@ async function send(text) {
   } finally {
     node.removeAttribute('aria-busy');
     endAllApprovals();   // A card never outlives its send.
+    answer.approving = false;
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     if (answer.text) renderMarkdown(textBox, answer.text);   // The last text, also in a tab that drew no frames.

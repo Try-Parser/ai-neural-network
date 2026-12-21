@@ -49,6 +49,12 @@ function caption(node, message, here) {
   also.textContent = above.join('; ');
   also.hidden = !also.textContent;
   line.replaceChildren();
+  const dots = node.querySelector('.waiting');   // No animated dots while the run waits for the owner.
+  if (dots) dots.hidden = Boolean(message.approving);
+  if (message.approving) {
+    line.textContent = 'Waiting for your approval';
+    return;
+  }
   if (message.role === 'search') {
     line.append(icon(ICONS.search), 'Found in your network', ' · ', tag('not an AI answer, not checked'));
     return;
