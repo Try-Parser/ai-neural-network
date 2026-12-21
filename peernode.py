@@ -6,7 +6,7 @@ Member:        init --name N [--rotate] | join N.crt network.crt --network-finge
                share --mode local|public --host H --port P [--allow RANGES] | share off
                seeds [add|remove HOST:PORT]
                serve | mcp | review | status [--web [--port N]]
-Chat:          assistant claude|none | accept on [--daily N] | accept off | chat [--port N]
+Chat:          assistant claude|none | accept on [--daily N] | accept off | browser on|off | chat [--port N]
 Network owner: network init [--on-listening-machine] | network register node.csr --name N [--replace F --after-seq S]
                network revoke <name|fingerprint> --after-seq S
 """
@@ -19,7 +19,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script folder from sys.path.
 
-from peernode import (assistant, chat, identity, install, lock, node as nodes, server, setup, status,  # noqa: E402
+from peernode import (assistant, browser, chat, identity, install, lock, node as nodes, server, setup, status,  # noqa: E402
                       store, tools, web)
 from peernode.crypto import PeerError, floor_check  # noqa: E402
 from peernode.review import review  # noqa: E402
@@ -107,7 +107,7 @@ def cmd_mcp(args):
     member = nodes.Node(args.folder)
     protocol, sys.stdout = sys.stdout.buffer, sys.stderr   # A stray print can never corrupt the protocol stream.
     return tools.main(member, lambda: Screen(member.config), stdout=protocol, chat=args.chat,
-                      exchange=not args.no_exchange)
+                      exchange=not args.no_exchange, approve=args.approve and not args.chat)
 
 
 def cmd_assistant(args):
@@ -116,6 +116,10 @@ def cmd_assistant(args):
 
 def cmd_accept(args):
     show(setup.accept(args.folder, args.state == 'on', args.daily))
+
+
+def cmd_browser(args):
+    show(browser.set_switch(args.folder, args.state == 'on'))
 
 
 def cmd_chat(args):
@@ -196,6 +200,9 @@ def parser():
     item.add_argument('state', choices=('on', 'off'))
     item.add_argument('--daily', type=int, default=20)
     item.set_defaults(run=cmd_accept)
+    item = sub.add_parser('browser', help='let your own chat use Chrome, every step approved on the chat page')
+    item.add_argument('state', choices=('on', 'off'))
+    item.set_defaults(run=cmd_browser)
     item = sub.add_parser('chat')
     item.add_argument('--port', type=int, default=8788)
     item.add_argument('--no-open', action='store_true', help='print the address only (servers, SSH)')
@@ -203,6 +210,7 @@ def parser():
     item = sub.add_parser('mcp')
     item.add_argument('--chat', action='store_true', help=argparse.SUPPRESS)
     item.add_argument('--no-exchange', action='store_true', help=argparse.SUPPRESS)
+    item.add_argument('--approve', action='store_true', help=argparse.SUPPRESS)
     item.set_defaults(run=cmd_mcp)
     item = sub.add_parser('remove')
     item.add_argument('--purge-data', action='store_true')

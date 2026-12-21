@@ -131,6 +131,25 @@ h1{flex:1;min-width:0;font-size:16px;font-weight:600;line-height:1.3;overflow:hi
 .msg-state .icon{color:var(--warn)}
 .msg-state.bad .icon{color:var(--bad)}
 .msg-state span{flex:1;min-width:12ch}
+/* Browser step approval card (section 21): the step in words, the exact input below it, Approve and Refuse. */
+.approve{margin-top:12px;padding:14px 16px;border:2px solid var(--warn-line);border-radius:16px;background:var(--box)}
+.approve-head{font-size:13px;font-weight:600;color:var(--warn);text-transform:none}
+.approve-title{margin-top:4px;font-weight:600;overflow-wrap:anywhere}
+.approve-warn{display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-weight:600;color:var(--bad)}
+.approve-warn .icon{margin-top:3px}
+.approve-lines{display:grid;gap:4px;margin:10px 0 0}
+.approve-row{display:grid;grid-template-columns:minmax(64px,auto) minmax(0,1fr);gap:12px;font-size:15px}
+.approve-row dt{color:var(--muted)}
+.approve-row dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.approve-strong{font-weight:700}
+.approve-label{margin-top:10px;font-size:13px;color:var(--muted)}
+.approve-input{margin:4px 0 0;max-height:240px;overflow:auto;padding:10px 12px;font:13px/1.5 var(--mono);
+  white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code-bg);border:1px solid var(--code-line);border-radius:10px}
+.approve-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.approve-actions .btn{min-width:112px}
+.approve-status{margin-top:6px;font-size:14px;color:var(--muted)}
+.approve-status:empty{display:none}
+.approve-done{margin-top:10px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
 
 /* Composer: one rounded box, the text grows, one round arrow that becomes Stop while an answer streams. */
 .dock{padding-bottom:12px}

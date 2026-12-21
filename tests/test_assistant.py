@@ -290,7 +290,7 @@ class OwnRunTests(unittest.TestCase):
                     '--no-session-persistence', '--mcp-config',
                     '{"mcpServers": {"peer-node": {"command": "py", "args": ["-I", "mcp"]}}}',
                     '--allowedTools', 'mcp__peer-node__ask_peers,mcp__peer-node__peer_status',
-                    '--append-system-prompt', assistant.OWN_SYSTEM_PROMPT]
+                    '--append-system-prompt', assistant.OWN_SYSTEM_PROMPT, '--no-chrome']
         self.assertEqual(assistant.owner_argv(['claude'], ['py', '-I', 'mcp']), expected)
         self.assertNotIn('ask_machine', ' '.join(expected))   # Never pre-allowed (section 19.3).
         self.assertFalse((set(LOCKED_ONLY) - {'--allowedTools'}) & set(expected))

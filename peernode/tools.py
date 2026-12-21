@@ -5,6 +5,8 @@ owner decides at a terminal with `review`. Peer text comes back as untrusted dat
 `mcp --chat` (only for the delegated run connector, never printed as a client line) lists only ask_peers and never
 registers a session; with `--no-exchange` (delegated prompts) it searches the local cache without exchanging.
 A plain `mcp` process registers its session (sessions.py) at `initialize` until its stdin ends (section 19.1).
+`mcp --approve` (only the own run's entry with the browser on, section 21) also offers `approve`, Claude Code's
+permission prompt tool, which asks the chat page; it is never offered in `--chat` or in the client lines.
 """
 from contextlib import closing
 import json
@@ -13,7 +15,7 @@ import re
 import sys
 import time
 
-from . import client, exchange, mcp_stdio, sessions, status, statuses, store
+from . import approval, browser, client, exchange, mcp_stdio, sessions, status, statuses, store
 from .crypto import PeerError, member_name
 
 SERVER_INFO = {'name': 'peer-node', 'version': '1.0.0'}
@@ -57,6 +59,11 @@ TOOLS = [
          'name': {'type': 'string', 'pattern': '^[a-z0-9-]{1,40}$'}, 'prompt': dict(STRING, maxLength=MAX_PROMPT)}},
      'annotations': {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': False, 'openWorldHint': True}},
 ]
+APPROVE = {'name': 'approve', 'title': 'Ask the owner on the chat page',
+           'description': 'Permission prompt tool of the own run: the owner approves each browser step on the chat page.',
+           'inputSchema': {'type': 'object', 'properties': {'tool_name': {'type': 'string'},
+                                                             'input': {'type': 'object'},
+                                                             'tool_use_id': {'type': 'string'}}}}
 CHAT_TOOLS = TOOLS[:1]   # mcp --chat: ask_peers only (the delegated run's system/init check expects exactly that).
 
 
@@ -65,9 +72,10 @@ def log(event, **counts):
 
 
 class Tools:
-    def __init__(self, node, screen_factory, chat=False, exchange=True, register=False):
+    def __init__(self, node, screen_factory, chat=False, exchange=True, register=False, approve=False):
         self.node, self.screen_factory, self._screen = node, screen_factory, None
-        self.tools, self.exchange = (CHAT_TOOLS if chat else TOOLS), exchange
+        self.approve = approve and not chat
+        self.tools, self.exchange = (CHAT_TOOLS if chat else TOOLS + ([APPROVE] if self.approve else [])), exchange
         self.register, self.session = register and not chat, None
 
     def screen(self):
@@ -195,6 +203,12 @@ class Tools:
     def call(self, params):
         if not isinstance(params, dict) or not set(params) <= {'name', 'arguments', '_meta'} or 'name' not in params:
             raise mcp_stdio.RequestError(-32602, 'Invalid tool call parameters.')
+        if self.approve and params['name'] == 'approve':   # Any error of its own is a deny, never a tool error.
+            try:
+                decision = approval.ask(os.environ.get(browser.PORT_ENV), params.get('arguments'))
+            except Exception:
+                decision = approval.deny(approval.NO_RUN)
+            return {'content': [{'type': 'text', 'text': json.dumps(decision, ensure_ascii=True)}]}
         tool = next((item for item in self.tools if item['name'] == params['name']), None)
         if tool is None:
             raise mcp_stdio.RequestError(-32602, 'Unknown tool.')
@@ -249,9 +263,9 @@ def valid_arguments(name, arguments):
     return arguments == {}
 
 
-def main(node, screen_factory, stdin=None, stdout=None, chat=False, exchange=True):
+def main(node, screen_factory, stdin=None, stdout=None, chat=False, exchange=True, approve=False):
     log('started')
-    tools = Tools(node, screen_factory, chat=chat, exchange=exchange, register=not chat)
+    tools = Tools(node, screen_factory, chat=chat, exchange=exchange, register=not chat, approve=approve)
     try:
         return mcp_stdio.serve(stdin or sys.stdin.buffer, stdout or sys.stdout.buffer, tools.handle, log)
     finally:

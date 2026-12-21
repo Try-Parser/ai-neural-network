@@ -144,3 +144,120 @@ function waiting(textBox) {
   }
   textBox.append(line);
 }
+
+// Browser step approvals (section 21): one card per step the owner's own run wants to take in his Chrome. The card
+// shows the step in plain words (from the node's pinned table) and the exact input the run sent; the nonce lives
+// only in this card while it waits and goes with it.
+const OUTCOMES = {approved: 'You approved this step.', refused: 'You refused this step; it did not run.',
+  unanswered: 'Not answered; the step did not run.'};
+const approvals = new Map();   // id -> {card, nonce, busy}
+
+function cardLine(label, value, strong) {
+  const row = document.createElement('div');
+  row.className = 'approve-row';
+  const name = document.createElement('dt');
+  name.textContent = label;
+  const text = document.createElement('dd');
+  text.textContent = value;
+  if (strong) text.classList.add('approve-strong');
+  row.append(name, text);
+  return row;
+}
+
+function showApproval(node, item) {
+  const shown = item.card || {};
+  const card = document.createElement('section');
+  card.className = 'approve';
+  card.setAttribute('role', 'group');
+  const heading = document.createElement('h3');
+  heading.className = 'approve-head';
+  heading.id = 'approve-' + approvals.size + '-' + Date.now();
+  heading.textContent = 'Approve this browser step?';
+  card.setAttribute('aria-labelledby', heading.id);
+  const title = document.createElement('p');
+  title.className = 'approve-title';
+  title.textContent = shown.title || item.tool;
+  card.append(heading, title);
+  if (shown.warn) {
+    const warn = document.createElement('p');
+    warn.className = 'approve-warn';
+    const words = document.createElement('span');
+    words.textContent = shown.warn;
+    warn.append(icon(ICONS.alert), words);
+    card.append(warn);
+  }
+  const lines = document.createElement('dl');
+  lines.className = 'approve-lines';
+  for (const [label, value, strong] of shown.lines || []) lines.append(cardLine(label, value, strong));
+  if (shown.tab) lines.append(cardLine('Tab', shown.tab));
+  lines.append(cardLine('Tool', item.tool));
+  card.append(lines);
+  const label = document.createElement('p');
+  label.className = 'approve-label';
+  label.textContent = 'Exact step the assistant sent';
+  const input = document.createElement('pre');
+  input.className = 'approve-input';
+  input.tabIndex = 0;   // Scrollable by keyboard when long.
+  input.setAttribute('aria-label', 'Exact step the assistant sent');
+  input.textContent = JSON.stringify(item.input, null, 2);
+  const actions = document.createElement('div');
+  actions.className = 'approve-actions';
+  const yes = document.createElement('button');
+  yes.type = 'button';
+  yes.className = 'btn btn-solid approve-yes';
+  yes.textContent = 'Approve';
+  const no = document.createElement('button');
+  no.type = 'button';
+  no.className = 'btn approve-no';
+  no.textContent = 'Refuse';
+  const status = document.createElement('p');
+  status.className = 'approve-status';
+  status.setAttribute('role', 'status');
+  actions.append(yes, no);
+  card.append(label, input, actions, status);
+  const entry = {card, nonce: item.nonce, busy: false};
+  approvals.set(item.id, entry);
+  yes.addEventListener('click', () => answerApproval(item.id, true));
+  no.addEventListener('click', () => answerApproval(item.id, false));
+  node.append(card);
+  yes.scrollIntoView({block: 'nearest'});
+  yes.focus({preventScroll: true});
+  say('A browser step waits for your approval: ' + title.textContent);
+}
+
+async function answerApproval(id, yes) {
+  const entry = approvals.get(id);
+  if (!entry || entry.busy) return;   // Buttons stay focusable while the answer goes (focus never drops to the page).
+  entry.busy = true;
+  let text;
+  try {
+    const response = await api('/api/approve', {id, nonce: entry.nonce, yes});
+    text = response.ok ? (yes ? 'Approved; the step runs now.' : 'Refused; the step does not run.')
+      : 'This step was already answered or has ended.';
+  } catch (error) {
+    text = 'The answer could not be sent; the step does not run unless you approve it.';
+    entry.busy = false;
+  }
+  if (approvals.get(id) === entry) entry.card.querySelector('.approve-status').textContent = text;
+  if (entry.busy) endApproval(id, null);
+}
+
+// The card ends: its buttons and nonce go, one line says what happened, focus returns to the message box.
+function endApproval(id, outcome) {
+  const entry = approvals.get(id);
+  if (!entry) return;
+  approvals.delete(id);
+  entry.nonce = '';
+  const hadFocus = entry.card.contains(document.activeElement);
+  const line = document.createElement('p');
+  line.className = 'approve-done';
+  line.textContent = (entry.card.querySelector('.approve-title').textContent) + ': ' + (OUTCOMES[outcome] ||
+    entry.card.querySelector('.approve-status').textContent || OUTCOMES.unanswered);
+  entry.card.replaceWith(line);
+  if (outcome) say(line.textContent);
+  if (hadFocus || document.activeElement === document.body) $('prompt').focus();
+}
+
+function endAllApprovals() {
+  for (const id of [...approvals.keys()]) endApproval(id, 'unanswered');
+}

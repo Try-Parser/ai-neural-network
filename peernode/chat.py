@@ -3,7 +3,8 @@
 The status page's server rules (loopback, exclusive bind, exact Host check, CSP and headers, textContent only, no
 polling), plus an owner key made at each start: printed in the URL fragment, sent by the page as X-Peer-Chat-Key on
 every /api/ call and compared in constant time. POST also needs Origin equal to the page origin, JSON and at most
-64 KiB. No cookie, no CORS header. At most 4 requests at once, because one streams for minutes.
+64 KiB. No cookie, no CORS header. At most 4 requests at once, because one streams for minutes, plus one reserved
+lane each for a browser step approval and the page's answer to it (section 21, approval.py).
 """
 from contextlib import closing
 import hmac
@@ -17,7 +18,7 @@ import sqlite3
 import threading
 import time
 
-from . import assistant, client, lock, pick, settings_page, store, tools, web
+from . import approval, assistant, browser, client, lock, pick, settings_page, store, steps, tools, web
 from .crypto import PeerError
 from .identity import NotInitialized
 from .node import Node, read_config
@@ -75,8 +76,11 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, folder, port, script):
         self.folder, self.script, self.key = Path(folder), script, secrets.token_urlsafe(32)
-        self.sessions, self.slots = Sessions(folder), threading.BoundedSemaphore(CONCURRENT)
+        self.sessions, self.slots = Sessions(folder), threading.BoundedSemaphore(CONCURRENT + 2)
+        self.lanes = {approval.APPROVAL_PATH: threading.BoundedSemaphore(1),   # Outside the 4 chat slots.
+                      approval.APPROVE_PATH: threading.BoundedSemaphore(1), None: threading.BoundedSemaphore(CONCURRENT)}
         self.run = None   # The local run going now (one per machine), ended when this server closes.
+        self.broker = None   # Its browser step approvals, when the browser switch is on.
         super().__init__((web.HOST, port), Handler, bind_and_activate=False)
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -99,7 +103,7 @@ class Server(ThreadingHTTPServer):
         super().server_close()
 
     def process_request(self, request, client_address):
-        if not self.slots.acquire(blocking=False):   # A fifth request at once: 503, never queued.
+        if not self.slots.acquire(blocking=False):   # A seventh connection at once: 503, never queued.
             head = ['HTTP/1.0 503 Service Unavailable', 'Content-Length: 0', 'Connection: close']
             head += ['%s: %s' % pair for pair in web.HEADERS.items()]
             try:
@@ -124,6 +128,29 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass   # Nothing about local callers is written anywhere.
+
+    def parse_request(self):
+        """Each request takes its lane: the two approval routes their own, everything else one of the 4 chat slots
+        (a fifth at once is 503, never queued)."""
+        self.lane = None
+        if not super().parse_request():
+            return False
+        lane = self.server.lanes.get(self.path.split('?', 1)[0]) if self.command == 'POST' else None
+        lane = lane or self.server.lanes[None]
+        if not lane.acquire(blocking=False):
+            self.close_connection = True
+            self.answer(503, b'Busy')
+            return False
+        self.lane = lane
+        return True
+
+    def finish(self):
+        try:
+            super().finish()
+        finally:
+            if getattr(self, 'lane', None) is not None:
+                self.lane.release()
+                self.lane = None
 
     def answer(self, code, body=b'', kind='text/plain; charset=utf-8'):
         self.send_response(code)
@@ -194,10 +221,12 @@ class Handler(BaseHTTPRequestHandler):
         raw, refused = web.read_body(self, MAX_BODY)   # Before any answer, refusals included.
         if raw is None and refused is None:
             return
+        path = self.path.split('?', 1)[0]
+        if path == approval.APPROVAL_PATH:   # The approve tool's request: no page key, no Origin (approval.py).
+            return approval.route_approval(self, raw, refused)
         if not self.checked(post=True) or not self.owner():
             return
-        path = self.path.split('?', 1)[0]
-        if path not in ('/api/send', '/api/delete') and path not in settings_page.ROUTES:
+        if path not in ('/api/send', '/api/delete', approval.APPROVE_PATH) and path not in settings_page.ROUTES:
             return self.answer(404, b'Not found')
         if self.headers.get('Content-Type', '').split(';')[0].strip().lower() != 'application/json':
             return self.json(400, {'error': 'JSON only.'})
@@ -213,6 +242,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(*settings_page.post(self.server.folder, path, body))
         if path == '/api/delete':
             return self.delete(body)
+        if path == approval.APPROVE_PATH:
+            return approval.route_approve(self, body)
         return self.send(body)
 
     def refuse(self):
@@ -275,16 +306,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.send_header('Content-Type', 'application/x-ndjson')
         self.end_headers()
-        parts, gone = [], []
+        parts, gone, writing = [], [], threading.Lock()
 
-        def emit(item):
-            if gone:
-                return
-            try:
-                self.wfile.write(json.dumps(item, ensure_ascii=True).encode('ascii') + b'\n')
-                self.wfile.flush()
-            except OSError:
-                gone.append(True)   # The page went away (its Stop aborts the fetch): the run is stopped.
+        def emit(item):   # Also called by the approval thread (cards), so one line at a time; False once gone.
+            with writing:
+                if gone:
+                    return False
+                try:
+                    self.wfile.write(json.dumps(item, ensure_ascii=True).encode('ascii') + b'\n')
+                    self.wfile.flush()
+                except OSError:
+                    gone.append(True)   # The page went away (its Stop aborts the fetch): the run is stopped.
+                return not gone
 
         def on_text(chunk):
             parts.append(chunk)
@@ -314,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             done, exchanged, wired = False, False, wire_size(context([], text, '')) <= MAX_WIRE
             if pick.local_ready(member):
                 status, until = self.local(member, context(earlier, text, machine), attempt('local'), stopped,
-                                           lambda name: emit({'t': 'asked', 'name': name}))
+                                           lambda name: emit({'t': 'asked', 'name': name}), emit)
                 done = bool(parts) or status not in pick.SKIPPED
             if not done and not stopped() and wired:
                 found, exchanged = pick.members(member)
@@ -355,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         emit({'t': 'done', 'status': status, **({'until': until} if until else {})})
 
-    def local(self, member, prompt, on_text, stopped, on_asked=None):
+    def local(self, member, prompt, on_text, stopped, on_asked=None, emit=None):
         """This machine's Claude Code as the owner runs it himself (section 18.3a), one run at a time per machine (shared
         with delegated prompts, which stay locked down in server.py)."""
         found = member.config.get('assistant') or {}
@@ -364,9 +397,12 @@ class Handler(BaseHTTPRequestHandler):
         with lock.try_hold(member.folder / assistant.RUN_LOCK, tries=3) as held:
             if not held:
                 return 'busy', None
+            broker, chrome = self.browser(member, emit)
             run = assistant.OwnRun(assistant.command(found), assistant.mcp_command(
-                self.server.script, member.folder, plain=True), prompt, on_asked=on_asked)
-            self.server.run, sent = run, 0
+                self.server.script, member.folder, plain=True), prompt, on_asked=on_asked, chrome=chrome)
+            if broker is not None:
+                run.observer, broker.stop = broker.observe, run.stop
+            self.server.run, self.server.broker, sent = run, broker, 0
             try:
                 with closing(run.events(stopped=stopped)) as chunks:
                     for chunk in chunks:
@@ -376,11 +412,25 @@ class Handler(BaseHTTPRequestHandler):
                         if sent >= MAX_ANSWER:
                             return 'ok', None   # Cut at 64 KiB like a host's answer; closing the run stops it.
             finally:
-                self.server.run = None
+                self.server.run = self.server.broker = None
+                if broker is not None:
+                    broker.close()   # A card still waiting ends unanswered: the step did not run.
             if run.status == 'limited' and (member.folder / 'peer.sqlite3').is_file():
                 with closing(member.open()) as db:
                     store.mark_limited(db, run.until)
+            if broker is not None and broker.reason:   # Stopped by the browser rules, not by the owner's Stop.
+                return 'failed', None
             return run.status, run.until
+
+    def browser(self, member, emit):
+        """(broker, chrome options) for this run: (None, None) while the browser switch is off (--no-chrome)."""
+        if not browser.is_on(member.config) or emit is None:
+            return None, None
+        share = member.config.get('share') or {}
+        ports = set(steps.DEFAULT_PORTS) | {self.server.port} | ({share['port']} if isinstance(
+            share.get('port'), int) else set())
+        broker = approval.Broker(member.folder, emit, ports, switch_off=browser.switch_off)
+        return broker, {'settings': browser.settings_file(member.folder), 'port': self.server.port}
 
 
 def serve(folder, port, script, out=print, open_page=False):

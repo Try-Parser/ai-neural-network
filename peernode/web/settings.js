@@ -216,7 +216,7 @@ function machineCard(m) {
     action('init', 'Make this machine\'s key', async () => ({text: 'Key made.', next: 'set-join-title', lines: [],
       connector: (await post('init', {name: value('set-name').trim()})).connector}), true));
   const daily = input({type: 'number', min: '1', max: '500', value: String(m.accept.daily), inputmode: 'numeric'});
-  return card('set-machine', 'This machine', 'Its name, the assistant that answers here, and prompts from members.',
+  return card('set-machine', 'This machine', 'Its name, the assistant that answers here, prompts from members and your browser.',
     name,
     el('h3', {text: 'Assistant'}),
     choice('set-assistant', 'Who answers prompts on this machine', [['claude', 'Claude Code on this machine'],
@@ -234,7 +234,12 @@ function machineCard(m) {
       if (!first.confirm) return {text: 'Saved.', lines: first.lines};
       if (!await confirmTurnOn(first.confirm)) return null;
       return {text: 'Turned on.', lines: (await post('accept', {...body, confirm: true})).lines};
-    }));
+    }),
+    el('h3', {text: 'Browser'}),
+    el('label', {className: 'set-choice'}, el('input', {type: 'checkbox', id: 'set-browser', checked: m.browser}),
+      'Let my own chat use my Chrome browser; I approve every step. Does not work while Claude Code is in dontAsk mode.'),
+    action('browser', 'Save browser setting', async () => ({text: 'Saved.', lines: (await post('browser',
+      {state: $('set-browser').checked ? 'on' : 'off'})).lines})));
 }
 
 function joinCard(m) {

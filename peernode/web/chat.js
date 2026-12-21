@@ -243,6 +243,13 @@ async function send(text) {
             if (answer.role !== 'search') answer.machine = answer.sent[answer.sent.length - 1] || '';
             caption(node, answer, here());
           }
+        } else if (item.t === 'approve') {   // A browser step of this machine's own run waits for the owner.
+          showApproval(node, item);
+        } else if (item.t === 'approve-end') {
+          endApproval(item.id, item.outcome);
+        } else if (item.t === 'note') {   // The run was stopped by the browser rules: said here and on the card.
+          answer.reason = item.d;
+          notice(item.d);
         } else if (item.t === 'done') {
           answer.status = item.status;
           answer.until = item.until;
@@ -258,6 +265,7 @@ async function send(text) {
     } else { answer.reason = error.message; answer.status = answer.status || 'failed'; }
   } finally {
     node.removeAttribute('aria-busy');
+    endAllApprovals();   // A card never outlives its send.
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     if (answer.text) renderMarkdown(textBox, answer.text);   // The last text, also in a tab that drew no frames.

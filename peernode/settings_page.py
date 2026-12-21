@@ -12,7 +12,7 @@ import sqlite3
 import sys
 import threading
 
-from . import identity, node as nodes, setup, status, store
+from . import browser, identity, node as nodes, setup, status, store
 from .crypto import PeerError, cert_fingerprint, csr_fingerprint, member_name
 from .service import Service
 
@@ -26,6 +26,7 @@ PAGE_WORDS = (
     (re.compile(r' \((?:R\d+(?:, )?)+\)'), ''),
     (re.compile(r'only a listening machine \(share\)'), 'only a machine that listens'),
     (re.compile(r'^Run assistant claude first:.*'), 'Choose Claude Code above and press Save assistant.'),
+    (re.compile(r' It does not work while Claude Code is in dontAsk mode\.'), ''),
     (re.compile(r'^--daily is 1 to 500\.'), 'The number of prompts a day is 1 to 500.'),
     (re.compile(r'^--after-seq is'), 'Keep its entries up to: enter'),
     (re.compile(r'; serve reads the switch at each prompt\.'), '; the listener reads this at each prompt.'),
@@ -74,6 +75,12 @@ def _accept(folder, body):
         raise
 
 
+def _browser(folder, body):
+    if body.get('state') not in ('on', 'off'):
+        raise PeerError('state is on or off.')
+    return {'lines': browser.set_switch(folder, body['state'] == 'on')}
+
+
 def _join(folder, body):
     return {'lines': setup.join_pasted(folder, body.get('certificate'), body.get('networkCertificate'),
                                        body.get('fingerprint')), 'connector': _connector()}
@@ -106,6 +113,7 @@ ROUTES = {
     '/api/settings/init': ({'name'}, _init),
     '/api/settings/assistant': ({'kind'}, _assistant),
     '/api/settings/accept': ({'state', 'daily', 'confirm'}, _accept),
+    '/api/settings/browser': ({'state'}, _browser),
     '/api/settings/join': ({'certificate', 'networkCertificate', 'fingerprint'}, _join),
     '/api/settings/seeds': ({'action', 'seed'}, _seeds),
     '/api/settings/share': ({'state', 'mode', 'host', 'port', 'allow'}, _share),
@@ -217,6 +225,7 @@ def state(folder):
         'requestFingerprint': request_fingerprint, 'networkFingerprint': config.get('network_fingerprint') or '',
         'assistant': (config.get('assistant') or {}).get('kind') or 'none',
         'accept': {'on': bool(accept.get('on')), 'daily': int(accept.get('daily', 20))},
+        'browser': browser.is_on(config),
         'share': share, 'seeds': list(config.get('seeds') or []),
         'service': ('running' if Service(setup.APP).running() else 'not running') if share else '',
         'shell': 'PowerShell' if sys.platform == 'win32' else 'a terminal'}

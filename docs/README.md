@@ -210,6 +210,17 @@ Set up at the terminal or on the Settings page (next section), through the same 
   tool call your rules would ask about is refused (there is no one to answer the question). The page shows
   `Asked <name>` above the answer for every `ask_machine` call of the run, refused calls included, while the answer
   streams; it is not stored, so a reloaded chat no longer shows it.
+- `browser on|off` (also in Settings > This machine; off by default) lets your own prompts use your Chrome browser
+  through Claude in Chrome, and every browser step waits for your **Approve** on the chat page: the card shows the
+  step in plain words and the exact input the run sent, one card per step, one at a time, up to 10 minutes. Refuse
+  tells the run not to try again; after 3 refusals in one send the run stops. Off starts your run with
+  `--no-chrome`; on adds `--chrome`, an `ask` rule for every `mcp__claude-in-chrome__*` tool (it beats your own allow
+  rules and auto mode) and the node's approval tool. Batches, recordings, shortcuts, switching browsers, tools the
+  node does not know and any address on this computer at one of the node's ports are refused without a card; any
+  other tool that needs approval is refused as before. A run in bypass permissions mode is stopped before its first
+  turn; if a browser step runs without your yes (one of your own hooks approved it), the run stops and the switch
+  turns off. It does not work while Claude Code is in dontAsk mode. Prompts from other machines never get the
+  browser.
 - A prompt from another machine stays locked down: its run uses `--restricted`, no built-in tool, no user or
   project settings, hooks, CLAUDE.md or memory, and no other MCP server, no git instructions or git status (git looks for no repository at or above the data folder); the run is
   stopped if Claude Code reports any other tool, a skill, a slash command, a plugin that is not built in or another
@@ -294,6 +305,12 @@ from the terminal or the tab while `chat` runs and change what Settings changes:
 it can join another network (check the network fingerprint `status` shows afterwards). It cannot register or revoke
 machines, re-pin a joined machine or make a new key. A page save and a terminal command at the same moment can lose
 one of the two changes.
+
+Browser steps: an approved step acts in your real Chrome with your sign-ins, and what a page does after a click is
+the site's; the card's plain words come from the input the model wrote (the exact input is always shown under them).
+Bash, PowerShell and your other MCP servers still act under your own rules without a card. A program holding the page
+key can approve its own cards. One of your own PermissionRequest or plugin hooks that allows browser calls lets one
+step run before the run stops. A background subagent's browser step may never reach the page; it is then refused.
 
 Your own prompts: answers from other machines earlier in the chat are part of what your own Claude Code reads, and a
 hostile answer can try to steer a run that has your tools; your own permission rules decide every tool call, the same

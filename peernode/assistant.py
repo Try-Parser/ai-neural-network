@@ -25,6 +25,8 @@ import sys
 import threading
 import time
 
+from . import browser
+
 MINIMUM = (2, 1, 281)
 RUN_LOCK = 'run.lock'   # One assistant run per machine, shared by the chat page and delegated prompts.
 RUN_FOLDER = 'run'
@@ -118,15 +120,17 @@ def argv(claude, mcp_command):
             '--system-prompt', SYSTEM_PROMPT, '--max-turns', '6']
 
 
-def owner_argv(claude, mcp_command):
+def owner_argv(claude, mcp_command, chrome=None):
     """The own run's argument list (section 18.3a): the owner's Claude Code as he runs it himself, plus the plain
     peer-node server, ask_peers and peer_status allowed (ask_machine is left to his own rules) and one appended line
-    about it. No --restricted, --tools, --strict-mcp-config, permission, settings or turn overrides, so his settings,
-    rules, servers and CLAUDE.md stay in force. Never used for a delegated prompt."""
-    mcp = {'mcpServers': {'peer-node': {'command': mcp_command[0], 'args': list(mcp_command[1:])}}}
+    about it. No --restricted, --tools, --strict-mcp-config, permission or turn overrides, so his settings, rules,
+    servers and CLAUDE.md stay in force. Chrome is always named (section 21): --no-chrome when the browser switch is
+    off, else --chrome with the ask-rule settings file and the approve prompt tool. Never used for a delegated
+    prompt."""
+    mcp = {'mcpServers': {'peer-node': browser.mcp_entry(mcp_command, chrome)}}
     return [*claude, '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
             '--no-session-persistence', '--mcp-config', json.dumps(mcp), '--allowedTools', OWN_ALLOWED,
-            '--append-system-prompt', OWN_SYSTEM_PROMPT]
+            '--append-system-prompt', OWN_SYSTEM_PROMPT, *browser.flags(chrome)]
 
 
 def command(pinned):
@@ -137,8 +141,8 @@ def command(pinned):
 def mcp_command(script, folder, exchange=True, plain=False):
     """The node's own MCP server for a run: a delegated run gets the search only (`mcp --chat`, and
     `--no-exchange` to search the cache without exchanging); the own run gets the plain server (plain=True)."""
-    if plain:
-        return [sys.executable, '-I', '-B', str(script), '--folder', str(folder), 'mcp']
+    if plain:   # Absolute: the own run starts in the home folder, not where `chat` was started.
+        return [sys.executable, '-I', '-B', str(Path(script).resolve()), '--folder', str(Path(folder).resolve()), 'mcp']
     return [sys.executable, '-I', '-B', str(script), '--folder', str(folder), 'mcp', '--chat'] + (
         [] if exchange else ['--no-exchange'])
 
@@ -289,6 +293,7 @@ class Run:
         self.deadline, self.environ, self.killer, self.clock = deadline, environ, killer, clock
         self.status, self.until, self.process, self.halted = 'failed', None, None, False
         self.on_asked = None   # OwnRun only: called with each ask_machine target the run's model calls.
+        self.observer = None   # OwnRun with the browser on: sees every event; False stops the run (section 21).
 
     def _argv(self, claude, mcp_command):
         return argv(claude, mcp_command)
@@ -363,6 +368,9 @@ class Run:
                     break
                 if not isinstance(event, dict):
                     continue
+                if self.observer is not None and not self.observer(event):
+                    self.status = 'failed'
+                    return
                 kind = event.get('type')
                 if kind == 'system' and event.get('subtype') == 'init':
                     if self.checks_init and not init_ok(event):
@@ -418,13 +426,14 @@ class OwnRun(Run):
     checks_init = False
 
     def __init__(self, claude, mcp_command, prompt, deadline=OWN_DEADLINE, environ=None, killer=kill_tree,
-                 clock=time.monotonic, home=None, on_asked=None):
+                 clock=time.monotonic, home=None, on_asked=None, chrome=None):
+        self.chrome = chrome
         super().__init__(claude, mcp_command, str(home or Path.home()), prompt, deadline=deadline,
                          environ=environ, killer=killer, clock=clock)
         self.on_asked = on_asked
 
     def _argv(self, claude, mcp_command):
-        return owner_argv(claude, mcp_command)
+        return owner_argv(claude, mcp_command, self.chrome)
 
     def _env(self):
         return owner_env(self.environ)
