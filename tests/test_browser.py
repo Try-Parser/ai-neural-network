@@ -183,6 +183,12 @@ class TableTests(unittest.TestCase):
         render = (ROOT / 'peernode' / 'web' / 'chat-render.js').read_text(encoding='utf-8')
         self.assertNotIn("cardLine('Tool'", render)
 
+    def test_a_card_never_focuses_a_button(self):   # The typing e2e (fix-round evidence) proves it in a browser.
+        render = (ROOT / 'peernode' / 'web' / 'chat-render.js').read_text(encoding='utf-8')
+        for focus in ('yes.focus(', 'no.focus('):
+            self.assertNotIn(focus, render)
+        self.assertIn("heading.focus({preventScroll: true})", render)
+
     def test_size_acting_field_and_hidden_characters(self):
         self.assertIsNone(steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4000, 'tabId': 1}, PORTS)[0])
         self.assertIn('over 4,000', steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4001}, PORTS)[0])

@@ -173,6 +173,7 @@ function showApproval(node, item) {
   heading.className = 'approve-head';
   heading.id = 'approve-' + approvals.size + '-' + Date.now();
   heading.textContent = 'Approve this browser step?';
+  heading.tabIndex = -1;   // Focus goes here, never to a button: typing must never answer a card.
   card.setAttribute('aria-labelledby', heading.id);
   const title = document.createElement('p');
   title.className = 'approve-title';
@@ -220,8 +221,8 @@ function showApproval(node, item) {
   no.addEventListener('click', () => answerApproval(item.id, false));
   node.append(card);
   yes.scrollIntoView({block: 'nearest'});
-  yes.focus({preventScroll: true});
-  say('A browser step waits for your approval: ' + title.textContent);
+  if (document.activeElement !== $('prompt')) heading.focus({preventScroll: true});   // The composer keeps its focus.
+  say('A browser step waits for your approval: ' + title.textContent + (shown.warn ? ' ' + shown.warn : ''));
 }
 
 async function answerApproval(id, yes) {
