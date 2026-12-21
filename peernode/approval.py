@@ -96,6 +96,13 @@ class Broker:
                     return False
         return self.reason is None
 
+    def overlong(self):
+        """A stdout line too long for the backstop to read: it cannot see the step, so the run stops and the browser
+        switch goes off."""
+        if self.switch_off is not None:
+            self.switch_off(self.folder)
+        self.halt(UNAPPROVED)
+
     def close(self):
         with self.lock:
             self.closed = True

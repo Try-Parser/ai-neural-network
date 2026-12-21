@@ -33,6 +33,7 @@ RUN_FOLDER = 'run'
 DEADLINE = 180.0
 OWN_DEADLINE = 600.0   # An own run uses tools, which take longer.
 MAX_EVENT_LINE = 64 * 1024
+MAX_OBSERVED_LINE = 16 * 1024 * 1024   # With an observer (browser on) it sees lines up to this size.
 TOOL = 'mcp__peer-node__ask_peers'
 OWN_ALLOWED = 'mcp__peer-node__ask_peers,mcp__peer-node__peer_status'   # Never ask_machine (section 19.3).
 ASK_MACHINE = 'mcp__peer-node__ask_machine'
@@ -239,6 +240,7 @@ def kill_tree(process, run=subprocess.run):
 
 
 _END = object()   # End of the event stream (a JSON line may decode to None, which is not the end).
+_OVERLONG = object()   # A line over MAX_OBSERVED_LINE while an observer watches: the run is stopped.
 
 
 def exit_on_stop_signals():
@@ -294,6 +296,7 @@ class Run:
         self.status, self.until, self.process, self.halted = 'failed', None, None, False
         self.on_asked = None   # OwnRun only: called with each ask_machine target the run's model calls.
         self.observer = None   # OwnRun with the browser on: sees every event; False stops the run (section 21).
+        self.on_overlong = None   # With the observer: called when a line is too long for it to see.
 
     def _argv(self, claude, mcp_command):
         return argv(claude, mcp_command)
@@ -310,17 +313,23 @@ class Run:
             self.killer(process)
 
     def _read(self, out, events):
+        """(event, size) per line. An observer sees lines up to 16 MiB (a longer one stops the run); the answer path
+        reads only events of lines up to 64 KiB."""
+        limit = MAX_EVENT_LINE if self.observer is None else MAX_OBSERVED_LINE
         try:
             while True:
-                line = out.readline(MAX_EVENT_LINE + 1)
+                line = out.readline(limit + 1)
                 if not line:
                     break
-                if len(line) > MAX_EVENT_LINE:   # Skip the rest of an over-long line.
-                    while line and not line.endswith(b'\n'):
-                        line = out.readline(MAX_EVENT_LINE + 1)
+                if len(line) > limit:
+                    if self.observer is not None:
+                        events.put(_OVERLONG)
+                        return
+                    while line and not line.endswith(b'\n'):   # Skip the rest of an over-long line.
+                        line = out.readline(limit + 1)
                     continue
                 try:
-                    events.put(json.loads(line.decode('utf-8')))
+                    events.put((json.loads(line.decode('utf-8')), len(line)))
                 except (UnicodeDecodeError, ValueError, RecursionError):
                     continue
         except (OSError, ValueError):
@@ -366,11 +375,19 @@ class Run:
                     continue
                 if event is _END:
                     break
+                if event is _OVERLONG:
+                    if self.on_overlong is not None:
+                        self.on_overlong()
+                    self.status = 'failed'
+                    return
+                event, size = event
                 if not isinstance(event, dict):
                     continue
                 if self.observer is not None and not self.observer(event):
                     self.status = 'failed'
                     return
+                if size > MAX_EVENT_LINE:   # Seen by the observer only; the answer path keeps its 64 KiB limit.
+                    continue
                 kind = event.get('type')
                 if kind == 'system' and event.get('subtype') == 'init':
                     if self.checks_init and not init_ok(event):

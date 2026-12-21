@@ -401,7 +401,8 @@ class Handler(BaseHTTPRequestHandler):
             run = assistant.OwnRun(assistant.command(found), assistant.mcp_command(
                 self.server.script, member.folder, plain=True), prompt, on_asked=on_asked, chrome=chrome)
             if broker is not None:
-                run.observer, broker.stop = broker.observe, run.stop
+                run.observer, run.on_overlong = broker.observe, broker.overlong
+                broker.stop = run.stop
             self.server.run, self.server.broker, sent = run, broker, 0
             try:
                 with closing(run.events(stopped=stopped)) as chunks:

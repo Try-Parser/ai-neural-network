@@ -116,6 +116,28 @@ class ApprovedStepTests(bf.BrowserCase):
         self.assertEqual(self.chrome_calls(), [])
 
 
+class LimitTests(bf.BrowserCase):
+    """Section 21 rev 8.3: the backstop sees big lines, and the owner's wait does not eat the run's deadline."""
+
+    def test_a_90_kb_browser_result_line_still_reaches_the_backstop(self):
+        self.plan([fc.init_event(), fc.text('x' * 70000), bf.tool_use('t1', bf.NAV, {'url': 'https://example.com'}),
+                   bf.tool_result('t1', text='y' * 90000), fc.text('more'), fc.result('more')])
+        items = self.send()
+        self.assertEqual(notes(items), [approval.UNAPPROVED])
+        self.assertEqual(items[-1], {'t': 'done', 'status': 'failed'})
+        self.assertIs(nodes.read_config(self.alice.folder)['browser'], False)
+        self.assertEqual([item for item in items if item['t'] == 'text'], [])   # The answer path keeps 64 KiB.
+
+    def test_a_line_over_the_observed_limit_stops_the_run_and_turns_browser_off(self):
+        self.plan([fc.init_event(), fc.assistant_text('z' * 300000), fc.text('never'), fc.result('never')])
+        with patch.object(assistant, 'MAX_OBSERVED_LINE', 200000):   # 16 MiB in use; smaller here to stay fast.
+            items = self.send()
+        self.assertEqual(notes(items), [approval.UNAPPROVED])
+        self.assertEqual(items[-1], {'t': 'done', 'status': 'failed'})
+        self.assertIs(nodes.read_config(self.alice.folder)['browser'], False)
+        self.assertNotIn('never', ''.join(item.get('d', '') for item in items if item['t'] == 'text'))
+
+
 class RouteTests(bf.BrowserCase):
     def test_approval_route_needs_exact_host_and_no_origin_and_approve_needs_the_page_key(self):
         body = {'tool_name': bf.NAV, 'input': {}, 'tool_use_id': 't'}
