@@ -193,6 +193,11 @@ class TableTests(unittest.TestCase):
         render = (ROOT / 'peernode' / 'web' / 'chat-render.js').read_text(encoding='utf-8')
         self.assertIn("line.textContent = 'Waiting for your approval'", render)
 
+    def test_settings_label_says_never_ask_in_plain_words(self):
+        page = (ROOT / 'peernode' / 'web' / 'settings.js').read_text(encoding='utf-8')
+        self.assertIn('It does not work if Claude Code is set to never ask.', page)
+        self.assertNotIn('dontAsk', page)
+
     def test_size_acting_field_and_hidden_characters(self):
         self.assertIsNone(steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4000, 'tabId': 1}, PORTS)[0])
         self.assertIn('over 4,000', steps.check(P + 'computer', {'action': 'type', 'text': 'x' * 4001}, PORTS)[0])

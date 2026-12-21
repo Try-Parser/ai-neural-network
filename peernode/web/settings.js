@@ -237,7 +237,7 @@ function machineCard(m) {
     }),
     el('h3', {text: 'Browser'}),
     el('label', {className: 'set-choice'}, el('input', {type: 'checkbox', id: 'set-browser', checked: m.browser}),
-      'Let my own chat use my Chrome browser; I approve every step. Does not work while Claude Code is in dontAsk mode.'),
+      'Let my own chat use my Chrome browser; I approve every step. It does not work if Claude Code is set to never ask.'),
     action('browser', 'Save browser setting', async () => ({text: 'Saved.', lines: (await post('browser',
       {state: $('set-browser').checked ? 'on' : 'off'})).lines})));
 }
