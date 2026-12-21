@@ -325,17 +325,25 @@ class BrokerTests(unittest.TestCase):
         self.assertFalse(self.broker.answer('t1', card['nonce'], True))
 
     def test_one_at_a_time_is_checked_before_any_wait(self):
+        self.addCleanup(self.broker.close)   # A regression fails here instead of hanging the suite.
         self.use('t1')
         first = threading.Thread(target=lambda: self.broker.request({
-            'tool_name': P + 'navigate', 'input': {'url': 'https://a.test'}, 'tool_use_id': 't1'}))
+            'tool_name': P + 'navigate', 'input': {'url': 'https://a.test'}, 'tool_use_id': 't1'}), daemon=True)
         first.start()
         card = self.wait_card('t1')
+        self.assertIsNotNone(card)
+        second = {}
+        probe = threading.Thread(target=lambda: second.update(d=self.broker.request({
+            'tool_name': P + 'navigate', 'input': {}, 'tool_use_id': 'nope'})), daemon=True)
         started = time.monotonic()
-        self.assertEqual(self.broker.request({'tool_name': P + 'navigate', 'input': {}, 'tool_use_id': 'nope'}),
-                         approval.deny(approval.ONE_AT_A_TIME))   # An id with no line: no 5 s wait first.
+        probe.start()
+        probe.join(2)   # Its own timeout: a request that waits (5 s match, 10 min owner) fails the test.
+        self.assertFalse(probe.is_alive(), 'the second request waited instead of being refused at once')
+        self.assertEqual(second['d'], approval.deny(approval.ONE_AT_A_TIME))   # An id with no line: no 5 s wait.
         self.assertLess(time.monotonic() - started, 0.5)
         self.broker.answer('t1', card['nonce'], True)
         first.join(5)
+        self.assertFalse(first.is_alive())
 
     def test_timeout_and_close_answer_no_answer_and_refusals_stop_the_run_at_three(self):
         with patch.object(approval, 'OWNER_WAIT', 0.3):
