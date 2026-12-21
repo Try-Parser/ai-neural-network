@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import claude_fixture as fc
 import peer_fixture as fixture
-from peernode import assistant, chat, lock, node as nodes, store
+from peernode import assistant, chat, chat_store, lock, node as nodes, store
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -199,7 +199,7 @@ class ChatTests(unittest.TestCase):
             store.clear_limited(db)
         self.configure(assistant={'kind': 'none'})
         self.assertEqual(self.send('z')[1]['t'], 'search')
-        with patch.object(chat, 'MAX_FILE', 0):
+        with patch.object(chat_store, 'MAX_FILE', 0):
             self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q'})[0], 409)
         self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q' * 8001})[0], 400)
 
