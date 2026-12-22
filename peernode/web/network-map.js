@@ -15,6 +15,8 @@ window.PeerNetworkMap = (function () {
   for (let first = -96; first <= 96; first += 12) for (let second = -96; second <= 96; second += 12) BENDS.push([first, second]);
   BENDS.sort((a, b) => Math.abs(a[0]) + Math.abs(a[1]) + Math.abs(a[0] - a[1]) - Math.abs(b[0]) - Math.abs(b[1]) - Math.abs(b[0] - b[1]));
 
+  const TOO_MANY = "Too many machines to draw at this width; the table below lists them all.";
+
   let current = null;   // { report, tools } of the last render, drawn again when the width changes.
   let drawnWidth = 0;
 
@@ -89,8 +91,9 @@ window.PeerNetworkMap = (function () {
     let kind = NAMED, found = rings(NAMED, width, count);
     if (!found) {
       kind = DOTS;
-      found = rings(DOTS, width, count) || { list: [], reach: 0 };
+      found = rings(DOTS, width, count);
     }
+    if (!found) return null;   // Hundreds of machines in a very narrow window: no picture has room for them.
     const room = found.list.reduce((sum, ring) => sum + ring.room, 0);
     const share = found.list.map((ring) => Math.floor(count * ring.room / room));
     let left = count - share.reduce((sum, value) => sum + value, 0);
@@ -136,7 +139,7 @@ window.PeerNetworkMap = (function () {
   // --- marks ---
 
   function mark(member, link) {   // The outline tells the state without colour; the legend draws the same marks.
-    const unheard = link === "none" && member.state !== "revoked";   // Its state is not known, so none is claimed.
+    const unheard = link === "none" && member.state === "ok";   // Never tried or heard: its state is not known.
     const group = shape("g", {}, "net-map-mark net-map-" + (unheard ? "unheard" : member.state));
     group.append(shape("circle", { r: member.address ? 17 : 13 }, "net-map-clear"));
     if (member.address) group.append(shape("circle", { r: 15.5 }, "net-map-listens"));
@@ -225,6 +228,12 @@ window.PeerNetworkMap = (function () {
     const place = layout(drawnWidth, machines.length);
     const focused = svg.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     svg.replaceChildren();
+    svg.toggleAttribute("hidden", !place);
+    if (!place) {
+      detail.textContent = detail.dataset.hint = TOO_MANY;
+      document.getElementById("net-map-summary").textContent = summary(machines);
+      return;
+    }
     for (const [name, value] of [["width", drawnWidth], ["height", place.height],
                                  ["viewBox", "0 0 " + drawnWidth + " " + place.height]]) svg.setAttribute(name, String(value));
     svg.setAttribute("aria-label", "Network map. " + summary(machines));

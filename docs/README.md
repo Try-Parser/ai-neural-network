@@ -175,7 +175,9 @@ start, and the web page never shows folder or client names.
 
 The web page also draws a network map with this machine in the centre. A line is one of this machine's own links: thick
 for a direct exchange in the last 15 minutes, thin for an older one, dashed for a member known only through others. The
-node cannot see links between two other machines, so none is drawn.
+node cannot see links between two other machines, so none is drawn. A machine never heard from has no line: grey when it
+was never tried, offline when the last try failed. Hundreds of machines do not fit a very narrow window; the page then
+says so, and the table lists them.
 
 ## Chat page and delegated prompts
 
