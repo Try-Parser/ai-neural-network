@@ -36,6 +36,9 @@ NO_ASSISTANT = 'Choose an assistant first: assistant claude or assistant api.'
 KEY_NEEDED = '--no-key is only for a server on this computer; any other provider needs a key.'
 BAD_MODEL = 'The model name is 1 to 128 of letters, digits and . _ : / @ + -; --effort is none, low, medium or high.'
 KEY_DELETED = 'The key stored before is deleted.'
+KEY_HELD = ('The stored key could not be deleted: another program has its file open. Nothing was changed; close it and try '
+            'again.')
+KEY_COPY = 'A copy of the key could not be deleted: another program has its file open. It is not used.'
 ACCEPT_ENDED = ('Prompts from members were turned off: they were allowed for another assistant and its cost. Turn them on '
                 'again if you still want them.')
 LOOPBACK_NOTE = ('This address is on this computer, but the server may pass a cloud model on to its maker (Ollama: '
@@ -368,18 +371,21 @@ def _choice(entry):
 
 
 def _delete_key(folder):
-    """True when a key was stored."""
+    """True when a key was stored; PeerError when a key file cannot be deleted."""
     stored = (Path(folder) / api_wire.KEY_FILE).exists()
-    api_wire.delete_key(folder)
+    try:
+        api_wire.delete_key(folder)
+    except OSError:
+        raise PeerError(KEY_HELD) from None
     return stored
 
 
 def _switch(folder, entry):
     """Save this assistant and return the lines. The old key goes before the configuration is written, so a stop at any
     point never leaves a key beside the address of another server."""
-    config, lines = nodes.read_config(folder), _clear_limit(folder)
-    if _delete_key(folder):
-        lines.append(KEY_DELETED)
+    config = nodes.read_config(folder)
+    lines = [KEY_DELETED] if _delete_key(folder) else []
+    lines += _clear_limit(folder)
     if (config.get('accept') or {}).get('on') and _choice(config.get('assistant')) != _choice(entry):
         config['accept'] = dict(config['accept'], on=False)
         lines.append(ACCEPT_ENDED)
@@ -426,10 +432,13 @@ def _set_api(folder, url, model, effort, ask_key, tell):
         try:
             api_wire.write_key(folder, address, key, sid)
         except Exception as error:   # Not stored, or not proven private. The assistant is changed: say both.
-            _delete_key(folder)
             why = str(error) if isinstance(error, PeerError) else 'the key file could not be written or checked.'
-            raise PeerError('\n'.join(lines + ['The assistant was changed, but no key is stored for it: ' + why,
-                                               'Run assistant api again.'])) from None
+            lines.append('The assistant was changed, but no key is stored for it: ' + why)
+            try:
+                _delete_key(folder)
+            except PeerError:
+                lines.append(KEY_COPY)
+            raise PeerError('\n'.join(lines + ['Run assistant api again.'])) from None
         lines.append('The key is stored in %s, for this server only.' % (folder / api_wire.KEY_FILE))
     return lines + [TOOL_USED if used else TOOL_NOT_USED] + (
         [LOOPBACK_NOTE] if api_wire.loopback(address) else []) + [

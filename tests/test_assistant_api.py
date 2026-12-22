@@ -318,6 +318,43 @@ class WriteTests(CommandCase):
             self.assertEqual(self.run_cli('claude'), (2, 'peer: no CLI\n'))
         self.assertEqual(self.files(), before)
 
+    def held(self, *names):
+        """Another program has these key files open: on Windows they cannot be deleted then."""
+        real = Path.unlink
+
+        def unlink(path, *args, **options):
+            if path.name in names and path.exists():
+                raise PermissionError(NEW_KEY)
+            return real(path, *args, **options)
+
+        return patch.object(Path, 'unlink', unlink)
+
+    def test_a_key_file_that_is_held_open_stops_the_change_before_it_starts(self):
+        server = self.hosted(USED)
+        self.limit(4000000000)
+        before = self.files()
+        for words in (('none',), ('claude',), ('api', '--url', server.url, '--model', 'test-model')):
+            with self.subTest(words=words), self.held(api_wire.KEY_FILE), \
+                    patch.object(assistant, 'pin', return_value=dict(PINNED)):
+                code, text = self.run_cli(*words)
+                self.assertEqual((code, text.splitlines()[-1]), (2, 'peer: ' + setup.KEY_HELD))
+                self.assertEqual((self.files(), self.limit()), (before, 4000000000))
+
+    def test_a_copy_that_cannot_be_deleted_is_told_with_the_change(self):
+        server, held = self.hosted(USED), self.held(api_wire.KEY_FILE, api_wire.KEY_FILE + '.new')
+
+        def opened(*args):   # The other program opens the file just after it was written.
+            held.start()
+            self.addCleanup(held.stop)
+            raise PermissionError(NEW_KEY)
+
+        with patch.object(identity, 'confirm_private', opened):
+            code, text = self.api(server)
+        self.assertEqual(code, 2)
+        for line in (setup.ACCEPT_ENDED, setup.KEY_COPY, 'Run assistant api again.'):
+            self.assertIn(line, text)
+        self.assertNotIn(NEW_KEY, text)
+
     def test_a_key_that_cannot_be_kept_private_is_gone_and_the_change_is_told(self):
         server = self.hosted(*[USED] * 4)
         real, replace = identity.confirm_private, os.replace
