@@ -204,8 +204,8 @@ class FailedCheckTests(CommandCase):
                 for word in (NEW_KEY, 'Incorrect', 'Marker', 'html', 'Traceback'):
                     self.assertNotIn(word, text)
         self.assertEqual((server.connections, other.connections), (len(plays), 0))
-        server.listener.close()
-        code, text = self.api('https://%s:1/v1' % af.HOST)
+        server.down()
+        code, text = self.api(server)
         self.assertEqual((code, api_check.SILENT in text), (2, True))
         self.assertEqual((self.files(), self.limit()), (before, 4000000000))
 

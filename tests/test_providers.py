@@ -156,7 +156,8 @@ class OwnChatTests(HostCase):
         self.assertTrue(server.bodies[0]['messages'][1]['content'].endswith('my question'))
         connection = HTTPConnection('127.0.0.1', self.server.port, timeout=60)
         connection.request('GET', '/api/state', headers={chat.KEY_HEADER: self.server.key})
-        self.assertEqual(json.loads(connection.getresponse().read()), {'machine': 'alice', 'assistant': 'api'})
+        self.assertEqual(json.loads(connection.getresponse().read()), {'machine': 'alice', 'assistant': 'api',
+                                                                          'staysHere': True})
         connection.close()
 
     def test_a_chat_of_a_model_on_this_computer_never_leaves_it(self):
@@ -165,7 +166,7 @@ class OwnChatTests(HostCase):
             with self.subTest(code=code):
                 self.stays(api_run.LOCAL_REFUSED % code)
                 self.assertEqual(self.limit(self.node), 0)
-        server.listener.close()
+        server.down()
         self.stays(api_run.LOCAL_SILENT)   # Down.
         with lock.try_hold(self.node.folder / assistant.RUN_LOCK):
             self.stays(chat.BUSY_HERE)
@@ -285,7 +286,7 @@ class DelegatedTests(HostCase):
         server.closed.clear()
         self.assertEqual(client.prompt(self.alice, 'hub', 'q', chunks.append, stopped=lambda: bool(chunks)), 'stopped')
         self.assertTrue(server.closed.wait(4))   # The member left: the request to the model ends.
-        server.listener.close()
+        server.down()
         self.assertEqual((self.prompt(), self.offer()), (('off', ''), 'open'))
 
     def test_a_money_limit_is_stored_also_after_text(self):

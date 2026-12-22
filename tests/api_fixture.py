@@ -99,8 +99,19 @@ class ModelServer:
         self.listener = socket.create_server(('127.0.0.1', 0))
         self.port, self.url = self.listener.getsockname()[1], None
         self.url = 'https://%s:%d/v1' % (HOST, self.port) if chain else 'http://127.0.0.1:%d/v1' % self.port
-        threading.Thread(target=self._accept, daemon=True).start()
-        test_case.addCleanup(self.listener.close)
+        self.accepting = threading.Thread(target=self._accept, daemon=True)
+        self.accepting.start()
+        test_case.addCleanup(self.down)
+
+    def down(self):
+        """The server is gone when this returns. On Linux a close alone does not wake the blocked accept, which would
+        still answer one more connection."""
+        try:
+            self.listener.shutdown(socket.SHUT_RDWR)
+        except OSError:   # Windows refuses it for a listener, and there the close wakes the accept.
+            pass
+        self.listener.close()
+        self.accepting.join(5)
 
     @property
     def bodies(self):

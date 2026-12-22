@@ -228,7 +228,7 @@ class RefusalTests(RunCase):
             with self.subTest(note=note):
                 run, _, server = self.play(play, own=True)
                 self.assertEqual((run.status, run.until, run.note), ('failed', None, note))
-        server.listener.close()   # The server is down: the same machine tells a member `off`.
+        server.down()   # The server is down: the same machine tells a member `off`.
         for own, status, note in ((True, 'failed', api_run.LOCAL_SILENT), (False, 'off', None)):
             run = self.make(server.url, own=own)
             self.assertEqual((list(run.events()), run.status, run.note), ([], status, note))
