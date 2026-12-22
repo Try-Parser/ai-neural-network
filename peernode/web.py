@@ -15,6 +15,7 @@ from . import status
 
 ASSETS = Path(__file__).resolve().parent / 'web'
 FILES = {'/': ('status.html', 'text/html; charset=utf-8'), '/status.js': ('status.js', 'text/javascript; charset=utf-8'),
+         '/network-map.js': ('network-map.js', 'text/javascript; charset=utf-8'),
          '/status.css': ('status.css', 'text/css; charset=utf-8')}
 HEADERS = {
     'Content-Security-Policy': ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "

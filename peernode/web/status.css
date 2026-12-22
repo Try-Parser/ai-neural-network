@@ -1,4 +1,5 @@
-/* Peer status page: standalone (no shared styles), slate palette, dark default, light on request, system fonts, no motion. */
+/* Peer status page: standalone (no shared styles), slate palette, dark default, light on request, system fonts; the only motion is the map's one short
+   fade when it first appears. */
 :root {
   --bg:#0b1220; --surface:#111a2e; --surface-2:#17223a; --line:#26324a; --line-strong:#3a4864;
   --ink:#e2e8f0; --muted:#94a3b8; --accent:#7cb4ff; --focus:#7cb4ff;
@@ -19,7 +20,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;min-height:100dvh;font-size:15px;line-height:1.5}
-.net-refresh:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}
+.net-refresh:focus-visible,.net-table tr:focus,h2:focus{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}
 p,h1,h2,ul,dl{margin:0}
 .net{max-width:1240px;margin:0 auto;padding:24px 24px 48px;display:grid;gap:16px}
 
@@ -71,6 +72,44 @@ h2{font-size:16px;font-weight:650;display:flex;align-items:center;gap:8px}
 h2 .net-quiet{font-size:13px}
 .net-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}
 
+/* Network map: line style, outline and glyph carry the meaning; colour only repeats it. */
+.net-map-frame{overflow:hidden}
+.net-map{display:block;font-family:var(--sans)}
+.net-map-link{stroke:var(--muted);stroke-width:1;fill:none}
+.net-map-link-recent{stroke:var(--accent);stroke-width:2.75}
+.net-map-link-relayed{stroke-width:1.5;stroke-dasharray:3 6}
+.net-map-link.net-map-on{stroke:var(--ink);stroke-width:3}
+.net-map-node{cursor:pointer;outline:none}
+.net-map-hit{fill:transparent;stroke:none}
+.net-map-node:hover .net-map-hit{stroke:var(--line-strong);stroke-width:2}
+.net-map-node:focus-visible .net-map-hit{stroke:var(--focus);stroke-width:3}
+.net-map-clear{fill:var(--surface)}
+.net-map-mark{color:var(--ok)}
+.net-map-offline,.net-map-flooding{color:var(--warn)}
+.net-map-forked,.net-map-revoked{color:var(--bad)}
+.net-map-unheard{color:var(--muted)}
+.net-map-self{color:var(--accent)}
+.net-map-body,.net-map-self-body{fill:currentColor}
+.net-map-listens,.net-map-self-ring{fill:none;stroke:currentColor;stroke-width:1.75}
+.net-map-self-ring{stroke-width:3}
+.net-map-hollow,.net-map-stroke{fill:var(--surface);stroke:currentColor;stroke-width:2.5}
+.net-map-glyph{fill:none;stroke:var(--surface);stroke-width:2.5;stroke-linecap:round}
+.net-map-count{fill:var(--surface);font-size:12px;font-weight:700;text-anchor:middle}
+.net-map-busy,.net-map-open{stroke:var(--surface);stroke-width:1.5}
+.net-map-busy{fill:var(--warn)}.net-map-open{fill:var(--accent)}
+.net-map-name{fill:var(--ink);font-size:12px;text-anchor:middle;stroke:var(--surface);stroke-width:4;stroke-linejoin:round;
+  paint-order:stroke;unicode-bidi:isolate}
+.net-map-detail{min-height:44px;margin-top:8px;font-size:14px;overflow-wrap:anywhere}
+.net-map-detail bdi{font-weight:650}
+.net-map-legend{list-style:none;margin-top:12px;padding:12px 0 0;border-top:1px solid var(--line);font-size:13px;color:var(--muted);
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:0 16px}
+.net-map-legend li{display:flex;align-items:center;gap:8px}
+.net-map-legend svg{flex:none}
+@media (prefers-reduced-motion:no-preference){
+  .net-map{animation:net-map-in .25s ease-out}
+  @keyframes net-map-in{from{opacity:0}}
+}
+
 /* Members table */
 .net-table{width:100%;border-collapse:collapse;font-size:14px}
 .net-table th{text-align:left;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);
@@ -78,7 +117,8 @@ h2 .net-quiet{font-size:13px}
 .net-table th.net-num{text-align:right}
 .net-table td{padding:12px;border-bottom:1px solid var(--line);vertical-align:top}
 .net-table tbody tr:last-child td{border-bottom:0}
-.net-name{display:block;font-weight:650;font-size:15px}
+.net-name{display:block;font-weight:650;font-size:15px;overflow-wrap:anywhere}
+.net-table td.net-member{min-width:180px}
 .net-secondary{display:block;margin-top:2px;font-family:var(--mono);font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .net-address{white-space:nowrap}
 
@@ -113,6 +153,18 @@ h2 .net-quiet{font-size:13px}
   .net-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .net-grid{grid-template-columns:minmax(0,1fr)}
 }
+@media (max-width:980px){
+  /* Members become one block each below the width its columns need; every cell keeps its column label. */
+  .net-table thead{display:none}
+  .net-table,.net-table tbody,.net-table tr,.net-table td{display:block;width:100%}
+  .net-table tr{padding:10px 0;border-bottom:1px solid var(--line)}
+  .net-table tbody tr:last-child{border-bottom:0}
+  .net-table td{border:0;padding:3px 0;display:grid;grid-template-columns:42% minmax(0,1fr);gap:10px;text-align:left}
+  .net-table td::before{content:attr(data-label);color:var(--muted);font-size:13px}
+  .net-table td.net-member{min-width:0;grid-template-columns:minmax(0,1fr);gap:2px;padding-bottom:6px}
+  .net-table td.net-member::before{content:none}
+  .net-table td.net-address{white-space:normal;overflow-wrap:anywhere}
+}
 @media (max-width:720px){
   .net{padding:16px 14px 32px;gap:12px}
   h1{font-size:22px}
@@ -121,14 +173,6 @@ h2 .net-quiet{font-size:13px}
   .net-refresh{width:100%}
   .net-kpi{padding:12px 14px}.net-kpi-value{font-size:24px}
   .net-machine,.net-card{padding:14px 16px}
-  /* Members become one block each on phones; every cell keeps its column label. */
-  .net-table thead{display:none}
-  .net-table,.net-table tbody,.net-table tr,.net-table td{display:block;width:100%}
-  .net-table tr{padding:10px 0;border-bottom:1px solid var(--line)}
-  .net-table tbody tr:last-child{border-bottom:0}
-  .net-table td{border:0;padding:3px 0;display:grid;grid-template-columns:42% minmax(0,1fr);gap:10px;text-align:left}
-  .net-table td::before{content:attr(data-label);color:var(--muted);font-size:13px}
-  .net-table td.net-member{grid-template-columns:minmax(0,1fr);gap:2px;padding-bottom:6px}
-  .net-table td.net-member::before{content:none}
-  .net-table td.net-address{white-space:normal;overflow-wrap:anywhere}
+  .net-map-detail{min-height:66px}
+  .net-map-legend{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;line-height:1.3}
 }

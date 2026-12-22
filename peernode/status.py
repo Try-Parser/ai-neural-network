@@ -117,6 +117,7 @@ def _report(db, folder, config, now, live='counts'):
             'mode': address.get('mode') or '',
             'state': _state(author, cert['name'], revoked_names, peer),
             'lastExchange': (peer['last_ok'] if peer else None) or (author['last_exchange'] if author else None),
+            'lastDirect': peer['last_ok'] if peer else None,   # Only this node's own exchanges; lastExchange mixes in relays.
             'head': heads.get(cert['name'], 0),
             'receivedToday': author['today'] if author and author['day'] == time.strftime('%Y-%m-%d', time.gmtime(now)) else 0,
             'receivedTotal': author['total'] if author else 0,
