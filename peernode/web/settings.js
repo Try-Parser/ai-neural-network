@@ -418,8 +418,7 @@ async function load() {
   const response = await api('/api/settings');
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Settings could not be read.');
   set.state = await response.json();
-  if (page.state) page.state.machine = set.state.machine.name;
-  $('machine').textContent = set.state.machine.name || 'this machine';
+  await readState();
   render();
 }
 

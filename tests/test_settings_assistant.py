@@ -1,5 +1,6 @@
 """Settings view, who answers (section 22.3): the model row changes nothing, another choice asks before the stored key
 goes, the key is in no /api answer, and the page says what the assistant can do and where a chat goes."""
+import json
 import re
 import unittest
 from unittest.mock import patch
@@ -113,6 +114,21 @@ class AssistantSettingsTests(unittest.TestCase):
                       "'Let members send prompts to this machine?', 'Turn on')"):
             self.assertIn(words, script)
         self.assertEqual(script.count('confirm: true'), 1)   # Sent only by saveAsked, after the owner's yes.
+
+    def test_the_message_box_says_whether_a_chat_leaves_this_computer(self):
+        page, folder = self.page()
+        for entry, stays in ((af.entry(LOCAL), True), (af.entry(HOSTED), False), (PINNED, False), ({'kind': 'none'}, False),
+                             (af.entry('http://192.168.1.5/v1'), True)):
+            settings_page.nodes.write_config(folder, dict(fixture.config_of(folder), assistant=entry))
+            with self.subTest(entry=entry):
+                self.assertIs(json.loads(page.request('/api/state')[1])['staysHere'], stays)
+        web = fixture.ROOT / 'peernode' / 'web'
+        script = (web / 'chat.js').read_text(encoding='utf-8')
+        self.assertIn("'This chat stays on this computer. If the model does not answer, it is not sent to another machine.'",
+                      script)
+        self.assertIn("window.addEventListener('focus', ", script)   # A change made in the terminal shows on return.
+        self.assertIn('await readState();', (web / 'settings.js').read_text(encoding='utf-8'))
+        self.assertIn('id="where"', (web / 'chat.html').read_text(encoding='utf-8'))
 
     def test_the_sidebar_says_where_chats_are_saved_not_where_they_go(self):
         html = (fixture.ROOT / 'peernode' / 'web' / 'chat.html').read_text(encoding='utf-8')

@@ -261,9 +261,11 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = refuse
 
     def state(self):
-        """The machine's name and assistant; who answers a send is picked per send (pick.py), never by the page."""
+        """The machine's name and assistant and whether its own chats never leave this computer; who answers a send is
+        picked per send (pick.py), never by the page."""
         config = read_config(self.server.folder)   # A folder with no key yet still opens the page (Settings names it).
-        return {'machine': config.get('name') or '', 'assistant': providers.kind(config)}
+        return {'machine': config.get('name') or '', 'assistant': providers.kind(config),
+                'staysHere': providers.stays_here(config)}
 
     def delete(self, body):
         session = body.get('session')

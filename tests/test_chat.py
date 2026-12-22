@@ -205,7 +205,7 @@ class ChatTests(unittest.TestCase):
 
     def test_the_page_never_names_who_answers(self):
         state = json.loads(self.request('/api/state')[2])
-        self.assertEqual(state, {'machine': 'alice', 'assistant': 'claude'})
+        self.assertEqual(state, {'machine': 'alice', 'assistant': 'claude', 'staysHere': False})
         for target in ('local', 'search', 'bob', None):
             with self.subTest(target=target):
                 status, _, data = self.request('/api/send', {'session': None, 'text': 'q', 'target': target})

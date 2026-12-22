@@ -7,6 +7,8 @@ const $ = (id) => document.getElementById(id);
 const page = {key: '', state: null, session: null, messages: [], controller: null, atLimit: false};
 const narrow = window.matchMedia('(max-width: 899px)');
 const coarse = window.matchMedia('(pointer: coarse)');   // Touch keyboards: Enter adds a line, the arrow sends.
+const MAY_LEAVE = $('where').textContent;
+const STAYS = 'This chat stays on this computer. If the model does not answer, it is not sent to another machine.';
 const here = () => (page.state && page.state.machine) || 'this machine';
 
 const KEY_IN_HASH = /(?:^#|&)k=([A-Za-z0-9_-]{20,100})/;
@@ -42,6 +44,12 @@ async function api(path, body, signal) {
     throw new Error('key');
   }
   return response;
+}
+
+async function readState() {
+  page.state = await (await api('/api/state')).json();
+  $('machine').textContent = here();
+  $('where').textContent = page.state.staysHere ? STAYS : MAY_LEAVE;
 }
 
 // While an answer streams, chats cannot be opened, started or deleted; the reason shows where the controls are.
@@ -353,6 +361,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && $('side').classList.contains('open')) closeSide(true);
 });
 narrow.addEventListener('change', () => closeSide(false));
+window.addEventListener('focus', () => { if (page.state) readState().catch(() => {}); });   // Changed in the terminal.
 window.addEventListener('popstate', () => {
   if (page.controller) {   // Back and Forward cannot be blocked: keep this chat's address and say why.
     history.pushState({s: page.session}, '', page.session === null ? '/' : '/?s=' + page.session);
@@ -369,8 +378,7 @@ window.addEventListener('popstate', () => {
     return;
   }
   try {
-    page.state = await (await api('/api/state')).json();
-    $('machine').textContent = here();
+    await readState();
     const id = new URLSearchParams(location.search).get('s');
     await choose(id ? Number(id) : null, false);
     $('prompt').focus();
