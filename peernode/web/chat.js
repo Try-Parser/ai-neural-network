@@ -251,7 +251,7 @@ async function send(text) {
           endApproval(item.id, item.outcome);
           answer.approving = false;
           caption(node, answer, here());
-        } else if (item.t === 'note') {   // The run was stopped by the browser rules: said here and on the card.
+        } else if (item.t === 'note') {   // Why the run ended, in the node's fixed words: said here and on the card.
           answer.reason = item.d;
           notice(item.d);
         } else if (item.t === 'done') {
