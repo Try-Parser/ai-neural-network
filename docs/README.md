@@ -4,7 +4,8 @@ A minimal node that lets machines you registered share short, owner-approved les
 across the internet, with no central server and no central repository. Each machine keeps its own signed log;
 machines exchange only what the other side lacks and relay what they learned from others, like Bitcoin nodes, but
 membership is closed: only machines the network owner registered can connect. Any MCP client (Claude Code, Codex or
-another) reads what other machines shared. Decision record: [ADR 0001](adr/0001-peer-node.md).
+another) reads what other machines shared. Decision records: [ADR 0001](adr/0001-peer-node.md),
+[ADR 0002](adr/0002-other-assistants.md) (which assistant answers prompts).
 
 Nothing crosses machines without the owner at a terminal: a model can only queue a lesson (`publish_entry`), and
 `review` (it refuses without a terminal) decides what is published and what is used locally. Questions asked through
@@ -192,15 +193,21 @@ answered is shown:
 
 | Order | Who answers |
 | --- | --- |
-| 1 | This machine, when its assistant is Claude, it is not at a usage limit and no other run is going: your own Claude Code answers as you run it yourself, with your settings, tools, MCP servers, CLAUDE.md and permission rules, plus the peer-node search, in your home folder |
+| 1 | This machine, when it has an assistant, it is not at a usage limit and no other run is going. Claude Code answers as you run it yourself, with your settings, tools, MCP servers, CLAUDE.md and permission rules, plus the peer-node search, in your home folder. A server you set up with `assistant api` answers with the shared-lesson search and the network status only |
 | 2 | Otherwise up to 3 members whose last offer was open (at most 15 minutes old; the exchange that refreshes the offers runs only when no fresh open member exists), tried in random order within one 190 s deadline for the whole send. A member answering busy, limited or off before any text (it has already received the whole chat), or one that cannot be reached, is skipped; an answer that fails after its first text, or a deadline that runs out, is not sent anywhere else. A prompt over 60 KiB as escaped JSON is never sent to a member |
 | 3 | If none answered: "No machine can answer right now. Here is what the network knows" (or "This message is too long to send to another machine. Here is what the network knows."), the `ask_peers` search of your cache, listed as untrusted data; no model runs |
+
+A chat meant for a model on this computer never leaves it: when that server is down, busy or refuses, the send ends
+there with a note, and rows 2 and 3 do not apply.
 
 Set up at the terminal or on the Settings page (next section), through the same code:
 
 - `assistant claude` pins the Claude Code CLI found on `PATH` (version 2.1.281 or later); `assistant none` removes
-  it. A machine without Claude Code (Codex only, for example) stays `none`: its sends go to members or the search,
-  and its own MCP clients keep the peer-node tools.
+  it. Both delete a stored provider key. A machine with no assistant stays `none`: its sends go to members or the
+  search, and its own MCP clients keep the peer-node tools.
+- `assistant api --url <base address> --model <name>` uses an OpenAI-compatible server instead, hosted or on this
+  computer (terminal only; see [Another assistant](#another-assistant)). Changing the kind, the address or the model
+  turns `accept` off, because it was turned on for another assistant and its cost.
 - `accept on [--daily N]` lets members send prompts to this machine (off by default; 20 a day unless `N` 1-500
   says otherwise); `accept off` stops it. Only a listening (`share`) machine can receive prompts. `serve` reads the
   switch at each prompt, so no restart is needed.
@@ -225,7 +232,7 @@ Set up at the terminal or on the Settings page (next section), through the same 
   project settings, hooks, CLAUDE.md or memory, and no other MCP server, no git instructions or git status (git looks for no repository at or above the data folder); the run is
   stopped if Claude Code reports any other tool, a skill, a slash command, a plugin that is not built in or another
   MCP server. On Windows only the native `claude.exe` is accepted (not an npm `claude.cmd` wrapper). A login that comes from an `apiKeyHelper` in your user settings cannot run (user settings are not loaded).
-- A machine is limited after Claude Code reports a usage or spend limit (until the reset it names, else 60 minutes) or
+- A machine is limited after its assistant reports a usage or spend limit (until the reset it names, else 60 minutes) or
   after it answered its daily cap (until UTC midnight). `accept on` clears a stored limit (your way out if a limit
   was read wrongly). A limited or `off` machine refuses prompts at once and keeps
   exchanging and serving knowledge. Each machine tells its direct peers its own state in every exchange (open,
@@ -233,14 +240,42 @@ Set up at the terminal or on the Settings page (next section), through the same 
 - One assistant run at a time per machine, shared by your page and delegated prompts; 180 s per delegated answer,
   600 s for your own. The host keeps counts only (served per member per day), never prompt or answer text.
 
+### Another assistant
+
+```
+peernode.py assistant api --url https://<provider>/v1 --model <name> [--effort none|low|medium|high]
+peernode.py assistant api --url http://127.0.0.1:11434/v1 --model <name> --no-key
+```
+
+- The server must speak the Chat Completions API with streaming and tool calls; `--url` is its base address, without
+  `/chat/completions`. Addresses are `https://`, or `http://` only for this computer (`127.0.0.1`, `[::1]`,
+  `localhost`); a model server on another machine of yours needs https or an SSH tunnel. Run `init` first.
+- The key is asked at the terminal and not shown. It is never a flag, an environment variable or a page field. It is
+  kept in `api.key.PRIVATE` in the data folder, readable by your user only, with the server it was typed for, and is
+  sent to that server only. `--no-key` is for a server on this computer.
+- Before anything is saved the server answers one short question (at most 256 output tokens), with only the key you
+  just typed. A refusal shows its HTTP status and error code. For HTTP 400 try `--effort none`: some models take tools
+  only that way, and some do not take them on this API at all. When the model did not use the search tool, it is saved
+  and a line says that its answers will not include shared lessons.
+- It can search shared lessons and, for your own prompts, see the network's state. It cannot use files, commands, your
+  browser or `ask_machine`: the node offers it nothing else and runs nothing else it asks for. Browser steps need Claude
+  Code.
+- A prompt from a member can reach the cache search only, at most 4 requests of 4,096 output tokens and 128 KiB each.
+  `accept on` shows what a day of them can add up to: they are paid with your key, and one member can use all of it.
+  Set a spending limit on the key at your provider; the node knows no prices and cannot see your bill.
+- A member's assistant may be any company's, or a model on its own computer: the page does not say which.
+- Before you go back to a release without `assistant api`: it reads this assistant as none and sends your own chats to
+  members, those meant for a model on this computer too. Do not send from its page.
+
 ## Settings page
 
 The chat page's sidebar has **Settings**: each machine's owner sets up and changes its own membership there, on that
 machine only (same `127.0.0.1` page, same key, Host and Origin checks; on a cloud machine only through an SSH tunnel).
 Every change does exactly what its terminal command does (the code is shared, `peernode/setup.py`).
 
-- This machine: the name and key (the first `init` only), the assistant (Claude Code or none), and prompts from
-  members (`accept`); turning prompts on shows the same warnings as the terminal and asks you to confirm.
+- This machine: the name and key (the first `init` only), the assistant (Claude Code or none; a server is set up in the
+  terminal, so its address and key are never page fields), and prompts from members (`accept`); turning prompts on
+  shows the same warnings as the terminal and asks you to confirm.
 - Join a network: shows this machine's request and fingerprint to copy for the network owner, then takes the member
   certificate, the network certificate and the network fingerprint the owner told you. Each box takes exactly one
   certificate; a pasted private key is refused and never shown back. Join is refused once this machine has joined.
@@ -335,7 +370,17 @@ Live view and `ask_machine`:
 - R78: statuses need every member on the same release: an older member refuses the new line and shows the newer one
   offline; a new member reads an older member's line without statuses.
 
-Delegated prompts: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
+Another assistant (`assistant api`): the provider reads every chat and prompt it answers, the search results and, for
+your own prompts, the network state (member names, addresses, fingerprints, sessions). An address on this computer does
+not prove a local model: the server may pass a cloud model on to its maker, and while it is down another program of this
+computer can listen there and read what is sent, the key included when you typed one. Any program of your user can read
+`api.key.PRIVATE`; the spending limit at your provider is the only bound after a theft. Some hosted models run tools on
+the provider's own servers, at your cost. A server that ignores a closed connection may go on generating, and billing,
+after Stop. A small model can write a tool call as plain text: it is shown, never run. A local server may drop the start
+of a long chat when its context is short (Ollama starts with 4096 tokens). There is no proxy support. A change of the
+assistant, its key or `accept` applies from the next run on.
+
+Delegated prompts with Claude Code: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
 (do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name
 and home folder path from answers (`accept on` says so every time). A plan with paid usage credits never reports a
 limit while credits last, so delegated prompts can spend your money up to your spend limit. The host's owner, its
