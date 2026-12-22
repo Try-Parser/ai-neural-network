@@ -7,8 +7,9 @@ broker answers a non-browser tool at once with deny, allows one waiting approval
 complete assistant event's tool_use it read from this run's stdout (same id, name and input as parsed JSON, at most
 5 s wait), shows one card per tool_use id ever (the stream's copy of the input, a 128-bit nonce on the open stream
 only) and waits up to 10 minutes for POST /api/approve {id, nonce, yes} from the page. Allow is {"behavior":"allow"}
-only (never updatedInput). The backstop: a browser tool_result that is not an error with no card yes, or an init in
-bypassPermissions mode, stops the run (and the first switches the browser off).
+only (never updatedInput); 10 minutes with no answer stop the run (the browser switch stays on). The backstop: a
+browser tool_result that is not an error with no card yes, or an init in bypassPermissions mode, stops the run (and
+the first switches the browser off).
 """
 import hmac
 from http.client import HTTPConnection, HTTPException
@@ -30,6 +31,7 @@ NO_MATCH = 'The node did not see this exact step in the run, so the owner was no
 SEEN = 'This step was already shown to the owner once; the owner is not asked again.'
 REFUSED = 'The owner refused this step. Do not try it again or another way; say what you wanted to do and stop.'
 NO_ANSWER = 'The owner did not answer; the step did not run.'
+NOT_ANSWERED = 'You did not answer a browser step for 10 minutes, so the run was stopped.'
 NO_RUN = 'No chat page run is waiting for approvals; the step did not run.'
 UNAPPROVED = 'A browser step ran without your approval (one of your hooks or settings approved it).'
 BYPASS = ('Claude Code started in bypass permissions mode, so browser steps could not wait for you; the run was '
@@ -172,6 +174,7 @@ class Broker:
                 self.wait_start = None
         with self.lock:
             answer = card['answer']
+            timed_out = answer is None and not self.closed   # Closed means the run ended or stopped already.
             if answer == 'yes':
                 self.approved.add(ident)
                 self._remember(name, seen_input)
@@ -186,6 +189,9 @@ class Broker:
                 self.halt(TOO_MANY)
                 self.stop()
             return deny(REFUSED)
+        if timed_out:   # Otherwise a run asks again and again, each card adding 10 minutes to its deadline.
+            self.halt(NOT_ANSWERED)
+            self.stop()
         return deny(NO_ANSWER)
 
     def _remember(self, name, given):

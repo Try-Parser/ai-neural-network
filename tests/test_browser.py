@@ -366,10 +366,7 @@ class BrokerTests(unittest.TestCase):
         first.join(5)
         self.assertFalse(first.is_alive())
 
-    def test_timeout_and_close_answer_no_answer_and_refusals_stop_the_run_at_three(self):
-        with patch.object(approval, 'OWNER_WAIT', 0.3):
-            self.use('t0')
-            self.assertEqual(self.ask('t0'), approval.deny(approval.NO_ANSWER))
+    def test_refusals_stop_the_run_at_three(self):
         for index in range(1, 4):
             self.use('t%d' % index)
             self.assertEqual(self.ask('t%d' % index, answer=False), approval.deny(approval.REFUSED))
@@ -377,6 +374,26 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(self.broker.reason, approval.TOO_MANY)
         self.assertIn({'t': 'note', 'd': approval.TOO_MANY}, self.lines)
         self.assertFalse(self.broker.observe({'type': 'assistant', 'message': {'content': []}}))
+
+    def test_ten_minutes_with_no_answer_stop_the_run_and_leave_the_browser_on(self):
+        clock = [0.0]   # The real OWNER_WAIT (600 s); each wait of the broker moves this clock instead of sleeping.
+        broker = approval.Broker('folder', self.emit, PORTS, stop=lambda: self.stops.append(1),
+                                 switch_off=lambda folder: self.off.append(folder), clock=lambda: clock[0])
+        broker.lock.wait = lambda seconds=None: clock.__setitem__(0, clock[0] + (seconds or 0))
+        self.broker = broker
+        self.use('t1')
+        self.assertEqual(broker.request({'tool_name': P + 'navigate', 'input': {'url': 'https://a.test'},
+                                         'tool_use_id': 't1'}), approval.deny(approval.NO_ANSWER))
+        self.assertGreaterEqual(clock[0], approval.OWNER_WAIT)
+        self.assertIn({'t': 'approve-end', 'id': 't1', 'outcome': 'unanswered'}, self.lines)
+        self.assertEqual((broker.reason, len(self.stops), self.off), (approval.NOT_ANSWERED, 1, []))
+        self.assertEqual(self.lines[-1], {'t': 'note', 'd': approval.NOT_ANSWERED})
+        self.assertEqual(approval.NOT_ANSWERED,
+                         'You did not answer a browser step for 10 minutes, so the run was stopped.')
+        self.use('t2')   # The run is stopped: no second card waits another 10 minutes.
+        self.assertEqual(broker.request({'tool_name': P + 'navigate', 'input': {'url': 'https://a.test'},
+                                         'tool_use_id': 't2'}), approval.deny(approval.NO_ANSWER))
+        self.assertEqual(len([line for line in self.lines if line.get('t') == 'approve']), 1)
 
     def test_close_ends_a_waiting_card_unanswered(self):
         self.use('t1')
@@ -390,6 +407,7 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual(done['d'], approval.deny(approval.NO_ANSWER))
         self.assertFalse(self.broker.answer('t1', card['nonce'], True))
         self.assertIn({'t': 'approve-end', 'id': 't1', 'outcome': 'unanswered'}, self.lines)
+        self.assertEqual((self.broker.reason, self.stops), (None, []))   # Closed by the run's end, not a timeout.
 
     def test_backstop(self):
         self.use('t1')

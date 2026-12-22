@@ -78,9 +78,12 @@ class ApprovedStepTests(bf.BrowserCase):
                    fc.text('ok'), fc.result('ok')])
         with patch.object(approval, 'OWNER_WAIT', 0.5):
             items = self.send(lambda item: None)
-        self.assertEqual(self.decided(), [approval.deny(approval.NO_ANSWER)])
+        self.assertNotIn(approval.ALLOW, self.decided())   # The deny may not reach a run that is being stopped.
         self.assertIn({'t': 'approve-end', 'id': 't1', 'outcome': 'unanswered'}, items)
         self.assertEqual(self.chrome_calls(), [])
+        self.assertEqual(notes(items), [approval.NOT_ANSWERED])
+        self.assertEqual(items[-1], {'t': 'done', 'status': 'failed'})
+        self.assertIs(nodes.read_config(self.alice.folder)['browser'], True)   # Not answering is no attack.
 
     def test_bypass_mode_is_stopped_before_its_first_turn(self):
         self.plan([fc.init_event(permissionMode='bypassPermissions'), fc.text('acting'), fc.result('acting')])
@@ -139,7 +142,7 @@ class LimitTests(bf.BrowserCase):
         self.assertIs(nodes.read_config(self.alice.folder)['browser'], False)
         self.assertNotIn('never', ''.join(item.get('d', '') for item in items if item['t'] == 'text'))
 
-    def test_a_card_shown_at_minute_9_still_gets_its_full_10_minutes_and_its_timeout_answer(self):
+    def test_a_card_shown_at_minute_9_gets_its_full_10_minutes_and_then_stops_the_run(self):
         clock, alive, owner_wait = [0.0], [], threading.Event()
         real_run, real_broker = assistant.OwnRun, approval.Broker
 
@@ -173,8 +176,10 @@ class LimitTests(bf.BrowserCase):
         items = self.send(policy)
         self.assertEqual(alive, [True])
         self.assertIn({'t': 'approve-end', 'id': 't1', 'outcome': 'unanswered'}, items)
-        self.assertEqual(self.decided(), [approval.deny(approval.NO_ANSWER)])
-        self.assertEqual(items[-1], {'t': 'done', 'status': 'ok'})
+        self.assertNotIn(approval.ALLOW, self.decided())
+        self.assertEqual(self.chrome_calls(), [])
+        self.assertEqual(notes(items), [approval.NOT_ANSWERED])
+        self.assertEqual(items[-1], {'t': 'done', 'status': 'failed'})
 
     def test_a_late_card_line_after_the_send_closed_does_not_break_the_approval_handler(self):
         emits, handlers, real_send, real_broker = [], [], chat.Handler.send, approval.Broker
