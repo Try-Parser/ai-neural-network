@@ -314,8 +314,8 @@ class Run:
             self.killer(process)
 
     def _read(self, out, events):
-        """(event, size) per line. An observer sees lines up to 16 MiB (a longer one stops the run); the answer path
-        reads only events of lines up to 64 KiB."""
+        """(event, size) per line. An observer sees lines up to 16 MiB (a longer one, or one it cannot read as JSON,
+        stops the run); the answer path reads only events of lines up to 64 KiB. Blank lines are skipped."""
         limit = MAX_EVENT_LINE if self.observer is None else MAX_OBSERVED_LINE
         try:
             while True:
@@ -329,10 +329,14 @@ class Run:
                     while line and not line.endswith(b'\n'):   # Skip the rest of an over-long line.
                         line = out.readline(limit + 1)
                     continue
+                if not line.strip():
+                    continue
                 try:
                     events.put((json.loads(line.decode('utf-8')), len(line)))
                 except (UnicodeDecodeError, ValueError, RecursionError):
-                    continue
+                    if self.observer is not None:   # The backstop cannot see a step in a line it cannot read.
+                        events.put(_OVERLONG)
+                        return
         except (OSError, ValueError):
             pass
         events.put(_END)

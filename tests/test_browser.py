@@ -1,6 +1,8 @@
 """Section 21 units: the switch and the own run's flags, the pinned table, the approve tool and the broker."""
+import io
 import json
 from pathlib import Path
+import queue
 import shutil
 import subprocess
 import sys
@@ -454,6 +456,28 @@ class BrokerTests(unittest.TestCase):
         self.broker.observe({'type': 'assistant', 'parent_tool_use_id': 'toolu_parent', 'message': {'content': [
             {'type': 'tool_use', 'id': 's1', 'name': P + 'navigate', 'input': {'url': 'https://a.test'}}]}})
         self.assertEqual(self.ask('s1', answer=True), approval.ALLOW)
+
+
+
+class ReaderTests(unittest.TestCase):
+    """The run's stdout reader: with the backstop on, a line it cannot read stops the run like an over-long one."""
+
+    def read(self, data, observer):
+        run = assistant.Run.__new__(assistant.Run)
+        run.observer, events = observer, queue.Queue()
+        run._read(io.BytesIO(data), events)
+        found = []
+        while not events.empty():
+            item = events.get()
+            found.append('OVERLONG' if item is assistant._OVERLONG else 'END' if item is assistant._END else 'event')
+        return found
+
+    def test_an_unreadable_line_stops_the_run_only_with_the_backstop_on(self):
+        good = b'{"type":"system"}\n'
+        for bad in (b'{"a":' + b'[' * 200000 + b']' * 200000 + b'}\n', b'{"a":"\xff"}\n', b'not json\n'):
+            self.assertEqual(self.read(good + bad + good, lambda event: True), ['event', 'OVERLONG'], bad[:12])
+            self.assertEqual(self.read(good + bad + good, None), ['event', 'event', 'END'], bad[:12])
+        self.assertEqual(self.read(good + b'\n' + b'  \r\n' + good, lambda event: True), ['event', 'event', 'END'])
 
 
 if __name__ == '__main__':
