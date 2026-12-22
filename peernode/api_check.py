@@ -10,6 +10,7 @@ from .crypto import PeerError
 QUESTION = 'Use ask_peers to search the shared lessons for the word testing, then answer in one short sentence.'
 TOKENS = 256
 ERROR_WORD = re.compile(r'[a-z0-9_]{1,60}')
+PIECE = 8
 EFFORT_HINT = ' Some models need --effort none, others do not take tools on this API.'
 SILENT = 'The server could not be reached (no connection, an unknown name or a TLS failure).'
 ERROR = 'The server accepted the request and then reported an error.'
@@ -55,5 +56,10 @@ class _Check(api_run.ApiRun):
         except (OSError, http.client.HTTPException):
             body = b''   # The status alone is told.
         self.words = ['%s %s' % (label, word) for label, word in zip(('code', 'type'), api_wire.error_fields(body))
-                      if isinstance(word, str) and ERROR_WORD.fullmatch(word) and (self.key or ' ') not in word]
+                      if isinstance(word, str) and ERROR_WORD.fullmatch(word) and not self._holds_key(word)]
         return api_wire.Refused('failed', None, response.status)
+
+    def _holds_key(self, word):
+        """Any PIECE characters of the key in a row, in any case."""
+        key = (self.key or '').lower()
+        return any(key[start:start + PIECE] in word for start in range(len(key) - PIECE + 1))

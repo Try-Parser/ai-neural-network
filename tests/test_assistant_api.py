@@ -207,9 +207,14 @@ class FailedCheckTests(CommandCase):
         self.assertEqual((self.files(), self.limit()), (before, 4000000000))
 
     def test_a_code_that_repeats_the_key_is_not_shown(self):
-        key = 'sk_0123456789abcdef'
-        code, text = self.api(self.hosted(af.refused(401, 'bad_' + key, key)), key=key)
-        self.assertEqual((code, key in text, 'HTTP 401.' in text), (2, False, True))
+        key = 'SK_0123456789-Abcdefgh'
+        words = (key.lower().replace('-', '_'), 'bad_01234567', 'abcdefgh', '0123456_abcdefg')   # The last: 7 in a row.
+        server = self.hosted(*[af.refused(401, word, 'server_error') for word in words])
+        for word in words:
+            with self.subTest(word=word):
+                code, text = self.api(server, key=key)
+                shown = 'code %s, ' % word if word == words[-1] else ''
+                self.assertEqual((code, 'HTTP 401 (%stype server_error).' % shown in text), (2, True), text)
 
     def test_an_exception_text_that_holds_the_key_is_never_shown(self):
         before = self.files()
