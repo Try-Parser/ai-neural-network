@@ -29,7 +29,11 @@ class AddressTests(unittest.TestCase):
                 ('https://localhost', 'https://127.0.0.1:443', '', True),
                 ('https://127.0.0.2/v1', 'https://127.0.0.2:443', '/v1', True),
                 ('https://[::ffff:127.0.0.1]/v1', 'https://[::ffff:7f00:1]:443', '/v1', True),
-                ('https://0.0.0.0/v1', 'https://0.0.0.0:443', '/v1', True)):
+                ('https://0.0.0.0/v1', 'https://0.0.0.0:443', '/v1', True),
+                ('https://models.localhost/v1', 'https://models.localhost:443', '/v1', True),
+                ('https://localhost.localdomain', 'https://localhost.localdomain:443', '', True),
+                ('https://notlocalhost', 'https://notlocalhost:443', '', False),
+                ('https://localhost.example.com', 'https://localhost.example.com:443', '', False)):
             with self.subTest(text=text):
                 address = api_wire.parse_url(text)
                 self.assertEqual((address.path, api_wire.loopback(address)), (path, local))

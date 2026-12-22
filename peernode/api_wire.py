@@ -78,7 +78,9 @@ def origin(address):
 
 
 def loopback(address):
-    """The server listens on this computer: any spelling of a loopback address, also over https."""
+    """The server listens on this computer: any spelling of a loopback address or name, also over https."""
+    if address.host.endswith('.localhost') or address.host == 'localhost.localdomain':
+        return True
     try:
         host = ipaddress.ip_address(address.host)
     except ValueError:
