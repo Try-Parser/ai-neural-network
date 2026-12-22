@@ -172,15 +172,15 @@ async function post(path, body) {
   return data;
 }
 
-function confirmTurnOn(lines) {
+function confirmChange(lines, title, button, danger) {
   return new Promise((resolve) => {
     const dialog = $('confirm');
     const ok = $('confirm-ok');
-    $('confirm-title').textContent = 'Let members send prompts to this machine?';
+    $('confirm-title').textContent = title;
     $('confirm-text').textContent = lines.join('\n\n');
     $('confirm-text').classList.add('set-lines');
-    ok.textContent = 'Turn on';
-    ok.classList.replace('btn-danger', 'btn-solid');
+    ok.textContent = button;
+    if (!danger) ok.classList.replace('btn-danger', 'btn-solid');
     const finish = (value) => {
       ok.onclick = $('confirm-cancel').onclick = dialog.oncancel = null;
       ok.classList.replace('btn-solid', 'btn-danger');
@@ -194,6 +194,14 @@ function confirmTurnOn(lines) {
     dialog.showModal();
     $('confirm-cancel').focus();
   });
+}
+
+// Saves a choice the server may ask about first: nothing changes until the second post carries the owner's yes.
+async function saveAsked(path, body, done, ...dialog) {
+  const first = await post(path, body);
+  if (!first.confirm) return {text: first.text || 'Saved.', lines: first.lines};
+  if (!await confirmChange(first.confirm, ...dialog)) return null;
+  return {text: done, lines: (await post(path, {...body, confirm: true})).lines};
 }
 
 const value = (id) => ($(id) ? $(id).value : '');
@@ -219,25 +227,27 @@ function machineCard(m) {
   return card('set-machine', 'This machine', 'Its name, the assistant that answers here, prompts from members and your browser.',
     name,
     el('h3', {text: 'Assistant'}),
+    ...m.about.map((text, index) => el('p', {className: index ? 'set-help set-more' : 'set-fact', text})),
     choice('set-assistant', 'Who answers prompts on this machine', [['claude', 'Claude Code on this machine'],
-      ['none', 'None: search shared knowledge only']], m.assistant),
-    action('assistant', 'Save assistant', async () => ({text: 'Saved.', lines: (await post('assistant',
-      {kind: picked('set-assistant')})).lines})),
+      ...(m.assistantLabel ? [['api', m.assistantLabel]] : []), ['none', 'None: search shared knowledge only']], m.assistant),
+    action('assistant', 'Save assistant', () => saveAsked('assistant', {kind: picked('set-assistant')}, 'Saved.',
+      'Delete the stored key?', 'Delete key and save', true)),
+    m.hasKey && m.apiCommand ? el('p', {className: 'set-help set-more', text: 'To use another model, online or on this '
+      + 'computer, run this in ' + m.shell + ' with its web address and model name in place of ADDRESS and MODEL. Any key '
+      + 'is typed there, never on this page. Then press Refresh.'}) : null,
+    m.hasKey && m.apiCommand ? copyBlock('Command to run in ' + m.shell, m.apiCommand, 'set-api') : null,
     el('h3', {text: 'Prompts from members'}),
     el('label', {className: 'set-choice'}, el('input', {type: 'checkbox', id: 'set-accept', checked: m.accept.on}),
       'Let members of my network send prompts to this machine'),
     field('set-daily', 'At most this many prompts a day', daily, '1 to 500. Only a listening machine receives them.'),
-    action('accept', 'Save prompts setting', async () => {
-      const body = {state: $('set-accept').checked ? 'on' : 'off', daily: Number(value('set-daily'))};
-      if (body.state === 'off') return {text: 'Saved.', lines: (await post('accept', body)).lines};
-      const first = await post('accept', body);
-      if (!first.confirm) return {text: 'Saved.', lines: first.lines};
-      if (!await confirmTurnOn(first.confirm)) return null;
-      return {text: 'Turned on.', lines: (await post('accept', {...body, confirm: true})).lines};
-    }),
+    action('accept', 'Save prompts setting', () => saveAsked('accept', {state: $('set-accept').checked ? 'on' : 'off',
+      daily: Number(value('set-daily'))}, 'Turned on.', 'Let members send prompts to this machine?', 'Turn on')),
     el('h3', {text: 'Browser'}),
-    el('label', {className: 'set-choice'}, el('input', {type: 'checkbox', id: 'set-browser', checked: m.browser}),
+    el('label', {className: 'set-choice'}, el('input', {type: 'checkbox', id: 'set-browser', checked: m.browser,
+      'aria-describedby': m.assistant === 'claude' ? null : 'set-browser-help'}),
       'Let my own chat use my Chrome browser; I approve every step. It does not work if Claude Code is set to never ask.'),
+    m.assistant === 'claude' ? null : el('p', {id: 'set-browser-help', className: 'set-help',
+      text: 'Browser steps need Claude Code on this machine.'}),
     action('browser', 'Save browser setting', async () => ({text: 'Saved.', lines: (await post('browser',
       {state: $('set-browser').checked ? 'on' : 'off'})).lines})));
 }

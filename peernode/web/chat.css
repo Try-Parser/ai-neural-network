@@ -205,6 +205,8 @@ textarea::placeholder{color:var(--muted);opacity:1}
 .set-card h3{margin-top:22px;font-size:15px;font-weight:600}
 .set-desc{margin-top:4px;font-size:14px;color:var(--muted)}
 .set-fact{margin-top:10px}
+.set-more{margin-top:8px}
+:is(.set-choice,.set-fact,.set-help,.set-msg,.dialog-text){overflow-wrap:anywhere}   /* A long model or host name. */
 .set-field{display:flex;flex-direction:column;gap:6px;margin-top:14px}
 .set-field label,.set-label,.set-choices legend{font-size:14px;font-weight:600}
 .set-help{font-size:13px;line-height:1.5;color:var(--muted)}

@@ -5,6 +5,8 @@ calls the same setup function the terminal command calls. No route takes a passp
 (init, register, revoke) are checked here and shown as one line to run in the terminal, never run by the page.
 Join is refused once joined; a new key (init --rotate) and joining again are shown as commands to copy; review and
 --on-listening-machine are not offered at all.
+A model server's address, model and key are set in the terminal only (22.3): this page shows which one answers, saves
+nothing when it stays chosen, and asks before another choice deletes the stored key.
 """
 from pathlib import Path
 import re
@@ -12,7 +14,7 @@ import sqlite3
 import sys
 import threading
 
-from . import browser, identity, node as nodes, setup, status, store
+from . import api_wire, browser, identity, node as nodes, providers, setup, status, store
 from .crypto import PeerError, cert_fingerprint, csr_fingerprint, member_name
 from .service import Service
 
@@ -51,8 +53,29 @@ def _init(folder, body):
     return {'lines': setup.first_init(folder, body.get('name')), 'connector': _connector()}
 
 
+def _key_warning(folder, config):
+    """What choosing another assistant deletes, or '' while no key is stored. The key file is looked for, never opened."""
+    if not (folder / api_wire.KEY_FILE).is_file():
+        return ''
+    provider = api_wire.provider(config.get('assistant'))
+    return 'The stored key%s will be deleted. To use this provider again you type it again in the terminal.' % (
+        ' for ' + api_wire.shown_host(provider['address']) if provider else '')
+
+
 def _assistant(folder, body):
-    return {'lines': setup.set_assistant(folder, body.get('kind'))}
+    """claude or none; api only as the choice already made, which changes nothing. While a key is stored the first call
+    returns the warning to confirm, the second (confirm true) makes the change."""
+    config, chosen = nodes.read_config(folder), body.get('kind')
+    if chosen == 'api':
+        if providers.kind(config) != 'api':
+            raise PeerError('That model is no longer set on this machine; press Refresh.')
+        return {'lines': [], 'text': 'Nothing was changed: this model already answers here.'}
+    if chosen not in ('claude', 'none'):
+        raise PeerError('Choose who answers prompts on this machine first.')
+    warning = _key_warning(folder, config)
+    if warning and body.get('confirm') is not True:
+        return {'confirm': [warning]}
+    return {'lines': setup.set_assistant(folder, chosen)}
 
 
 def _accept(folder, body):
@@ -112,7 +135,7 @@ def _revoke(folder, body):
 
 ROUTES = {
     '/api/settings/init': ({'name'}, _init),
-    '/api/settings/assistant': ({'kind'}, _assistant),
+    '/api/settings/assistant': ({'kind', 'confirm'}, _assistant),
     '/api/settings/accept': ({'state', 'daily', 'confirm'}, _accept),
     '/api/settings/browser': ({'state'}, _browser),
     '/api/settings/join': ({'certificate', 'networkCertificate', 'fingerprint'}, _join),
@@ -209,6 +232,48 @@ def _commands(folder, config, joined):
     return rotate, rejoin
 
 
+ABOUT = {
+    'claude': ('Claude Code answers your chats, with the files, commands and permissions you gave it on this computer. What '
+               'you type goes to the service your Claude Code is signed in to.',
+               'If it cannot answer, another machine in your network may read the chat and answer.',
+               'Prompts from members, if you allow them, can only search shared lessons.'),
+    'none': ('No assistant answers on this machine.',
+             'Another machine in your network may read a chat you send and answer it. If none can, you get what the network '
+             'has shared on the subject.'),
+    'damaged': ('The saved model setting is damaged, so chats on this machine get no answer. Choose one below, or set the '
+                'model again with the command.',),
+    'hosted': ('Answers come from %(label)s. It can search shared lessons and see the network; it cannot use files, commands '
+               'or your browser.',
+               'Each chat goes to %(host)s, with what it looks up in your network, and that service may charge you for it. If '
+               'it cannot answer, another machine in your network may read the chat and answer.',
+               'Prompts from members, if you allow them, go to %(host)s too, at your cost. They can only search shared '
+               'lessons.'),
+    'local': ('Answers come from %(label)s, a model server on this computer. It can search shared lessons and see the '
+              'network; it cannot use files, commands or your browser.',
+              'With a model that runs on this computer, your own chats never leave it. If the model does not answer, the '
+              'chat fails; it is not sent to another machine.',
+              'Some model servers can also pass a chat on to an online model. This page cannot see that, so choose a model '
+              'that runs here.',
+              'Prompts from members, if you allow them, are answered here too. They can only search shared lessons.'),
+}
+
+
+def _answers(folder, config):
+    """Who answers now, what it can do and where a chat goes, in words, and the command that sets a model server."""
+    provider = api_wire.provider(config.get('assistant'))
+    if provider:
+        kind, about = 'api', ABOUT['local' if providers.stays_here(config) else 'hosted']
+        about = [line % {'label': providers.label(config), 'host': api_wire.shown_host(provider['address'])}
+                 for line in about]
+        return {'assistant': kind, 'assistantLabel': providers.label(config), 'about': about, 'apiCommand': ''}
+    kind = 'damaged' if providers.stays_here(config) else providers.kind(config)
+    try:
+        command = setup.command(folder, 'assistant', 'api', '--url', 'ADDRESS', '--model', 'MODEL')
+    except PeerError:
+        command = ''
+    return {'assistant': kind, 'assistantLabel': '', 'about': list(ABOUT[kind]), 'apiCommand': command}
+
+
 def state(folder):
     """Everything the Settings view shows; read only (the service state is asked of the service manager)."""
     folder = Path(folder)
@@ -224,7 +289,7 @@ def state(folder):
         'name': config.get('name') or '', 'hasKey': (folder / identity.NODE_KEY).exists(), 'joined': joined,
         'rejoinPending': (folder / (identity.NODE_KEY + '.next')).exists(), 'request': request,
         'requestFingerprint': request_fingerprint, 'networkFingerprint': config.get('network_fingerprint') or '',
-        'assistant': (config.get('assistant') or {}).get('kind') or 'none',
+        **_answers(folder, config),
         'accept': {'on': bool(accept.get('on')), 'daily': int(accept.get('daily', 20))},
         'browser': browser.is_on(config),
         'share': share, 'seeds': list(config.get('seeds') or []),
