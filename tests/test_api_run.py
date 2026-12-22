@@ -60,7 +60,8 @@ class RequestTests(RunCase):
         self.assertEqual(body['messages'][1]['content'], 'New prompt:\nq')
         self.assertEqual(body['tools'], [{'type': 'function', 'function': {
             'name': 'ask_peers', 'description': tools.TOOLS[0]['description'],
-            'parameters': tools.TOOLS[0]['inputSchema']}}])
+            'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['query'], 'properties': {
+                'query': {'type': 'string', 'minLength': 1, 'maxLength': 200}}}}}])
         self.assertNotIn('authorization', headers)   # No key is stored: a server on this computer is asked without.
         self.assertEqual(headers['content-type'], 'application/json')
 
@@ -166,12 +167,43 @@ class LoopTests(RunCase):
         self.assertEqual((run.status, len(self.exchanges)), ('ok', 1))
 
     def test_arguments_that_do_not_fit_run_nothing(self):
-        for arguments in ('{nope', '[]', '"x"', '{"query": ""}', '{"query": "x", "more": 1}', '{}', '[' * 7000):
+        needs = 'ask_peers needs {"query": "text"}.'   # A model can use this line to call again.
+        for arguments in ('{nope', '[]', '"x"', '{"query": ""}', '{"query": 7}', '{"topics": ["a"]}', '{}', '[' * 7000):
             with self.subTest(arguments=arguments[:20]), patch.object(tools.Tools, 'ask_peers') as searched:
                 first = af.stream(af.delta(calls=[af.call('ask_peers', arguments)]), af.delta(finish='tool_calls'))
                 run, _, server = self.play(af.reply(body=first), af.reply(body=af.words()))
                 self.assertEqual((run.status, self.result(server), searched.called),
-                                 ('ok', [api_run.BAD_ARGUMENTS], False))
+                                 ('ok', [needs], False))
+
+    def test_what_small_models_really_send_still_runs(self):
+        """Both argument objects are recorded from a small model on this computer."""
+        first = af.stream(af.delta(calls=[
+            af.call('peer_status', '{"type":"string","topics":["number of machines"]}', 0, 'a'),
+            af.call('ask_peers', '{"topics":["docker","volumes","Windows"],"query":"What did other machines learn about '
+                                 'small steps on Windows?"}', 1, 'b'),
+            af.call('ask_peers', json.dumps({'query': 'steps ' * 60}), 2, 'c')]), af.delta(finish='tool_calls'))
+        asked, real = [], tools.Tools.call
+
+        def spy(found, params):
+            asked.append(params)
+            return real(found, params)
+
+        with patch.object(tools.Tools, 'call', spy):
+            run, _, server = self.play(af.reply(body=first), af.reply(body=af.words()), own=True)
+        results = [json.loads(item) for item in self.result(server)]
+        self.assertEqual((run.status, results[0]['configured']), ('ok', True))
+        self.assertEqual([found['untrusted_peer_data'][0]['text'] for found in results[1:]], ['Take small steps.'] * 2)
+        self.assertEqual(asked, [{'name': 'peer_status', 'arguments': {}}, {'name': 'ask_peers', 'arguments': {
+            'query': 'What did other machines learn about small steps on Windows?'}},
+            {'name': 'ask_peers', 'arguments': {'query': ('steps ' * 60)[:200]}}])
+
+    def test_only_the_needed_arguments_are_offered(self):
+        run, _, server = self.play(af.reply(body=af.words()), own=True)
+        offered = {item['function']['name']: item['function']['parameters'] for item in server.bodies[0]['tools']}
+        self.assertEqual({name: list(schema['properties']) for name, schema in offered.items()},
+                         {'ask_peers': ['query'], 'peer_status': []})
+        self.assertEqual(offered['ask_peers']['required'], ['query'])
+        self.assertIn('topics', tools.TOOLS[0]['inputSchema']['properties'])   # Claude Code keeps the whole schema.
 
     def test_a_cut_or_withheld_turn_runs_no_call_and_says_so(self):
         for reason, line in api_run.UNFINISHED.items():
