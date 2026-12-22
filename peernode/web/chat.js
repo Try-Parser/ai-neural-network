@@ -145,6 +145,7 @@ const retryOf = (text) => (text ? () => { if (!page.controller) send(text); } : 
 
 async function choose(id, push) {
   if (page.controller) return;
+  notice('');
   page.session = id;
   page.local = false;
   page.messages = [];
