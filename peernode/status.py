@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-from . import statuses, store
+from . import providers, statuses, store
 from .crypto import NETWORK
 from .screen import load_terms
 
@@ -54,7 +54,7 @@ def _state(row, author, revoked_names, peer):
 def _prompts(db, config, now):
     """Assistant kind, the accept switch, the own offer and prompts served today (format 4 stores only)."""
     accept = config.get('accept') or {}
-    part = {'assistant': (config.get('assistant') or {}).get('kind') or 'none', 'accept': bool(accept.get('on')),
+    part = {'assistant': providers.kind(config), 'accept': bool(accept.get('on')),
             'dailyCap': int(accept.get('daily', 20)), 'offer': {'state': 'off', 'until': 0}, 'servedToday': 0,
             'servedByMember': {}}
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='prompt_usage'").fetchone():

@@ -9,7 +9,7 @@ from contextlib import closing
 import random
 import time
 
-from . import client, store
+from . import client, providers, store
 from .crypto import PeerError
 from .screen import Screen
 
@@ -21,9 +21,9 @@ _ORDER = random.SystemRandom()
 
 
 def local_ready(member, now=None):
-    """This machine answers first when its assistant is Claude and no stored usage limit runs (the run lock is
+    """This machine answers first when it has an assistant and no stored usage limit runs (the run lock is
     taken when the run starts: a run going elsewhere answers busy at once)."""
-    if (member.config.get('assistant') or {}).get('kind') != 'claude':
+    if not providers.can_answer(member.config):
         return False
     if not (member.folder / 'peer.sqlite3').is_file():
         return True

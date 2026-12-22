@@ -18,7 +18,7 @@ import sqlite3
 import threading
 import time
 
-from . import approval, assistant, browser, client, lock, pick, settings_page, store, steps, tools, web
+from . import approval, assistant, browser, client, lock, pick, providers, settings_page, store, steps, tools, web
 from .crypto import PeerError
 from .identity import NotInitialized
 from .node import Node, read_config
@@ -36,6 +36,9 @@ FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js',
          '/settings.js': ('settings.js', 'text/javascript; charset=utf-8'),
          '/chat.css': ('chat.css', 'text/css; charset=utf-8')}
 CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
+BUSY_HERE = 'This computer is busy with another prompt; try again when it ends.'
+CHANGED = 'The assistant was changed while this prompt waited; send it again.'
+DAMAGED = 'The stored provider is not valid; run assistant api again in the terminal.'
 
 
 def wire_size(text):
@@ -259,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
     def state(self):
         """The machine's name and assistant; who answers a send is picked per send (pick.py), never by the page."""
         config = read_config(self.server.folder)   # A folder with no key yet still opens the page (Settings names it).
-        return {'machine': config.get('name') or '', 'assistant': (config.get('assistant') or {}).get('kind') or 'none'}
+        return {'machine': config.get('name') or '', 'assistant': providers.kind(config)}
 
     def delete(self, body):
         session = body.get('session')
@@ -350,10 +353,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             emit({'t': 'session', 'id': session})
             done, exchanged, wired = False, False, wire_size(context([], text, '')) <= MAX_WIRE
-            if pick.local_ready(member):
+            keep = providers.stays_here(member.config)   # A model on this computer: the chat goes nowhere else.
+            if keep or pick.local_ready(member):
                 status, until = self.local(member, context(earlier, text, machine), attempt('local'), stopped,
-                                           lambda name: emit({'t': 'asked', 'name': name}), emit)
-                done = bool(parts) or status not in pick.SKIPPED
+                                           lambda name: emit({'t': 'asked', 'name': name}), emit, keep)
+                if keep and status in pick.SKIPPED:
+                    status, until = 'failed', None
+                done = keep or bool(parts) or status not in pick.SKIPPED
             if not done and not stopped() and wired:
                 found, exchanged = pick.members(member)
                 for name in found:
@@ -393,18 +399,25 @@ class Handler(BaseHTTPRequestHandler):
             pass
         emit({'t': 'done', 'status': status, **({'until': until} if until else {})})
 
-    def local(self, member, prompt, on_text, stopped, on_asked=None, emit=None):
-        """This machine's Claude Code as the owner runs it himself (section 18.3a), one run at a time per machine (shared
-        with delegated prompts, which stay locked down in server.py)."""
-        found = member.config.get('assistant') or {}
-        if found.get('kind') != 'claude':
-            return 'off', None
+    def local(self, member, prompt, on_text, stopped, on_asked=None, emit=lambda item: None, keep=False):
+        """This machine's own assistant (sections 18.3a and 22.4), one run at a time per machine (shared with delegated
+        prompts, which stay locked down in server.py). The configuration is read again under the run lock. With
+        `keep` the chat was typed for a model on this computer: a run that is not one any more never starts."""
+        def failed(note):
+            emit({'t': 'note', 'd': note})
+            return 'failed', None
+
         with lock.try_hold(member.folder / assistant.RUN_LOCK, tries=3) as held:
             if not held:
-                return 'busy', None
+                return failed(BUSY_HERE) if keep else ('busy', None)
+            member = Node(member.folder)
+            stays = providers.stays_here(member.config)
+            if keep and not stays:
+                return failed(CHANGED)
+            if not providers.can_answer(member.config):
+                return failed(DAMAGED) if stays else ('off', None)
             broker, chrome = self.browser(member, emit)
-            run = assistant.OwnRun(assistant.command(found), assistant.mcp_command(
-                self.server.script, member.folder, plain=True), prompt, on_asked=on_asked, chrome=chrome)
+            run = providers.own_run(member, self.server.script, prompt, chrome, on_asked)
             if broker is not None:
                 run.observer, run.on_overlong, run.waited = broker.observe, broker.overlong, broker.waited
                 broker.stop = run.stop
@@ -421,16 +434,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.run = self.server.broker = None
                 if broker is not None:
                     broker.close()   # A card still waiting ends unanswered: the step did not run.
-            if run.status == 'limited' and (member.folder / 'peer.sqlite3').is_file():
+            if run.until is not None and (member.folder / 'peer.sqlite3').is_file():
                 with closing(member.open()) as db:
                     store.mark_limited(db, run.until)
             if broker is not None and broker.reason:   # Stopped by the browser rules, not by the owner's Stop.
                 return 'failed', None
-            return run.status, run.until
+            if run.status == 'failed' and getattr(run, 'note', None):   # Only an api run says why.
+                return failed(run.note)
+            return run.status, run.until if run.status == 'limited' else None
 
     def browser(self, member, emit):
-        """(broker, chrome options) for this run: (None, None) while the browser switch is off (--no-chrome)."""
-        if not browser.is_on(member.config) or emit is None:
+        """(broker, chrome options) for this run: (None, None) while the browser switch is off (--no-chrome) and for an
+        api run, which has no browser tools."""
+        if not browser.is_on(member.config) or providers.kind(member.config) == 'api':
             return None, None
         share = member.config.get('share') or {}
         ports = set(steps.DEFAULT_PORTS) | {self.server.port} | ({share['port']} if isinstance(

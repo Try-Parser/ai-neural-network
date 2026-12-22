@@ -4,7 +4,7 @@ Before TLS: 10 new connections per minute per source (IPv6 /64), 60 per minute i
 the handshake and the line read non-blocking against one absolute 5 s deadline from accept. No HTTP, no routes.
 Counters are written once a minute after a connection and once on a clean stop; stranger addresses never.
 A delegated prompt (section 18.5) holds at most one of the 4 slots; the host answers off, limited or busy at once,
-else runs the Claude connector with the cache search only and streams JSON lines; it keeps no prompt or answer text.
+else runs this machine's assistant with the cache search only and streams JSON lines; it keeps no prompt or answer text.
 """
 from collections import deque
 from contextlib import closing
@@ -17,9 +17,9 @@ import ssl
 import threading
 import time
 
-from . import assistant, exchange, lock, statuses, store
+from . import assistant, exchange, lock, providers, statuses, store
 from .crypto import NETWORK, PeerError
-from .node import read_config
+from .node import Node, read_config
 from .tls import handshake, peer_identity, read_line, server_context, write_all
 
 SLOTS = 4
@@ -238,15 +238,14 @@ class Server:
             with lock.try_hold(self.node.folder / assistant.RUN_LOCK, tries=3) as held:
                 if not held:
                     return done('busy')
+                node = Node(self.node.folder)   # The switch and the assistant as they are now, under the lock.
+                config = node.config
                 with closing(store.connect(path)) as db:
                     state = store.own_offer(db, config)['state']
                     if state != 'open':
                         return done(state)
                     store.count_prompt(db, member)
-                run = assistant.Run(assistant.command(config['assistant']),
-                                    assistant.mcp_command(self.script, self.node.folder, exchange=False),
-                                    self.node.folder / assistant.RUN_FOLDER, text,
-                                    deadline=max(0.0, end - time.monotonic()))
+                run = providers.delegated_run(node, self.script, text, max(0.0, end - time.monotonic()))
                 sent, status, self.run = 0, None, run
                 try:
                     with closing(run.events(stopped=lambda: caller_gone(tls))) as chunks:
@@ -260,7 +259,7 @@ class Server:
                                 break
                 finally:
                     self.run = None
-                if run.status == 'limited':
+                if run.until is not None:   # Also after text, when the status is failed.
                     with closing(store.connect(path)) as db:
                         store.mark_limited(db, run.until)
                 return done(status or run.status)

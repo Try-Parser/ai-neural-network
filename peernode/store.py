@@ -9,6 +9,8 @@ from pathlib import Path
 import sqlite3
 import time
 
+from . import providers
+
 FORMAT = 5   # 2 added entries.reason (why the screen hid a lesson); 3 added authors.common (fork point);
 #              4 added prompt_usage, meta limited_until and the offer columns of peers (delegated prompts);
 #              5 added statuses (members' signed live status, section 19).
@@ -343,11 +345,11 @@ def limited_until(db):
 
 
 def own_offer(db, config, now=None):
-    """off (accept off or no Claude), limited with until (a limit text, or the daily cap until UTC midnight), else
+    """off (accept off or no assistant), limited with until (a limit text, or the daily cap until UTC midnight), else
     open."""
     now = time.time() if now is None else now
-    accept, kind = config.get('accept') or {}, (config.get('assistant') or {}).get('kind')
-    if not accept.get('on') or kind != 'claude':
+    accept = config.get('accept') or {}
+    if not accept.get('on') or not providers.can_answer(config):
         return {'state': 'off', 'until': 0}
     until = limited_until(db)
     if until > now:
