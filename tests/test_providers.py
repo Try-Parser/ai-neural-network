@@ -203,6 +203,10 @@ class OwnChatTests(HostCase):
             self.assertEqual([line['t'] for line in self.send()], ['machine', 'text', 'done'])
         self.assertEqual(len(self.sent), 1)
 
+    def test_the_note_of_a_changed_assistant_says_what_a_resend_would_do(self):
+        self.assertEqual(chat.CHANGED, 'The assistant was changed while this prompt waited. Start a new chat: this one\'s '
+                                       'earlier messages would go to the new assistant.')
+
     def test_a_hosted_provider_moves_on_before_text_and_not_after_it(self):
         text = af.reply(body=af.stream(af.delta('Half'), af.search()))
         self.model(self.node.folder, af.refused(503), af.refused(402), text, af.refused(429, 'insufficient_quota'),
