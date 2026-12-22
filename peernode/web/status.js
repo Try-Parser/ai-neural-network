@@ -1,10 +1,14 @@
 "use strict";
 // Peer status page, standalone (no shared scripts). Loads /api/status on open and on Refresh;
-// no polling, no forms, text only (textContent).
+// no polling, no forms, text only (textContent). The chat page's server has it too, at /network: there it sends
+// the chat page's key, taken from the link's fragment, and links back to the chat page.
 (function () {
   const $ = (id) => document.getElementById(id);
   const STATES = { ok: "OK", offline: "Offline", forked: "Forked", flooding: "Flooding", revoked: "Revoked" };
   const SLOTS = 4;
+  const HOSTED = location.pathname === "/network";
+  const KEY_NAME = "peer-chat-key";   // The chat page's own name for it, so Back to chat in this tab has the key.
+  const KEY_IN_HASH = /(?:^#|&)k=([A-Za-z0-9_-]{20,100})/;
   const number = new Intl.NumberFormat();
   const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 
@@ -201,7 +205,8 @@
 
   function render(report) {
     if (!report.configured) {
-      $("net-status").textContent = "This machine has no peer node yet. Run peernode.py init in a terminal.";
+      $("net-status").textContent = "This machine has no peer node yet. " +
+        (HOSTED ? "Set it up in Settings on the chat page." : "Run peernode.py init in a terminal.");
       return;
     }
     machine(report);
@@ -215,14 +220,36 @@
     $("net-status").textContent = "Updated " + new Date().toLocaleTimeString() + ".";
   }
 
+  function takeKey() {   // As chat.js does: the key is stored for this tab and leaves the address bar.
+    const match = KEY_IN_HASH.exec(location.hash);
+    if (match) {
+      sessionStorage.setItem(KEY_NAME, match[1]);
+      history.replaceState(history.state, "", location.pathname);
+    }
+    const key = sessionStorage.getItem(KEY_NAME);
+    $("net-back").href = key ? "/#k=" + key : "/";   // Also right when it is opened in another tab.
+    $("net-back").hidden = false;
+  }
+
+  function lock(locked) {   // Without a valid key: what to do, instead of the report's empty or old numbers.
+    document.querySelector("main").classList.toggle("is-locked", locked);
+    $("net-locked").hidden = !locked;
+    if (locked) $("net-status").textContent = "No valid key.";
+  }
+
   async function load() {
     const button = $("net-refresh");
+    const pressed = document.activeElement === button;   // A disabled button loses the focus: it is given back.
     const main = document.querySelector("main");
     button.disabled = true;
     main.setAttribute("aria-busy", "true");
     $("net-status").textContent = "Loading…";
     try {
-      const response = await fetch("/api/status", { cache: "no-store" });
+      const key = HOSTED ? sessionStorage.getItem(KEY_NAME) : null;
+      const headers = key ? { "X-Peer-Chat-Key": key } : {};
+      const response = await fetch("/api/status", { cache: "no-store", headers });
+      lock(response.status === 401);
+      if (response.status === 401) return;
       if (!response.ok) throw new Error("status " + response.status);
       render(await response.json());
     } catch (error) {
@@ -230,10 +257,17 @@
     } finally {
       button.disabled = false;
       main.removeAttribute("aria-busy");
+      if (pressed) ($("net-locked").hidden ? button : $("net-locked-title")).focus();
     }
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    if (HOSTED) {
+      takeKey();
+      window.addEventListener("hashchange", () => {   // A new link pasted into this tab changes only the fragment.
+        if (KEY_IN_HASH.test(location.hash)) { takeKey(); load(); }
+      });
+    }
     $("net-refresh").addEventListener("click", load);
     load();
   });

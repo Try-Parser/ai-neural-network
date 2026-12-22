@@ -4,7 +4,8 @@ The status page's server rules (loopback, exclusive bind, exact Host check, CSP 
 polling), plus an owner key made at each start: printed in the URL fragment, sent by the page as X-Peer-Chat-Key on
 every /api/ call and compared in constant time. POST also needs Origin equal to the page origin, JSON and at most
 64 KiB. No cookie, no CORS header. At most 4 requests at once, because one streams for minutes, plus one reserved
-lane each for a browser step approval and the page's answer to it (section 21, approval.py).
+lane each for a browser step approval and the page's answer to it (section 21, approval.py), plus 4 for the pages' own
+files: /network and the way back from it load beside a streaming answer.
 """
 from contextlib import closing
 import hmac
@@ -18,7 +19,8 @@ import sqlite3
 import threading
 import time
 
-from . import approval, assistant, browser, client, lock, pick, providers, settings_page, store, steps, tools, web
+from . import (approval, assistant, browser, client, lock, pick, providers, settings_page, status, store, steps, tools,
+               web)
 from .crypto import PeerError
 from .identity import NotInitialized
 from .node import Node, read_config
@@ -34,7 +36,8 @@ FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js',
          '/chat-render.js': ('chat-render.js', 'text/javascript; charset=utf-8'),
          '/chat-md.js': ('chat-md.js', 'text/javascript; charset=utf-8'),
          '/settings.js': ('settings.js', 'text/javascript; charset=utf-8'),
-         '/chat.css': ('chat.css', 'text/css; charset=utf-8')}
+         '/chat.css': ('chat.css', 'text/css; charset=utf-8'),   # The status page, here at /network on the same address:
+         **{'/network' if path == '/' else path: entry for path, entry in web.FILES.items()}}
 CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
 BUSY_HERE = 'This computer is busy with another prompt; try again when it ends.'
 CHANGED = ('The assistant was changed while this prompt waited. Start a new chat: this one\'s earlier messages '
@@ -80,9 +83,10 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, folder, port, script):
         self.folder, self.script, self.key = Path(folder), script, secrets.token_urlsafe(32)
-        self.sessions, self.slots = Sessions(folder), threading.BoundedSemaphore(CONCURRENT + 2)
+        self.sessions, self.slots = Sessions(folder), threading.BoundedSemaphore(2 * CONCURRENT + 2)
         self.lanes = {approval.APPROVAL_PATH: threading.BoundedSemaphore(1),   # Outside the 4 chat slots.
-                      approval.APPROVE_PATH: threading.BoundedSemaphore(1), None: threading.BoundedSemaphore(CONCURRENT)}
+                      approval.APPROVE_PATH: threading.BoundedSemaphore(1), None: threading.BoundedSemaphore(CONCURRENT),
+                      'files': threading.BoundedSemaphore(CONCURRENT)}
         self.run = None   # The local run going now (one per machine), ended when this server closes.
         self.broker = None   # Its browser step approvals, when the browser switch is on.
         super().__init__((web.HOST, port), Handler, bind_and_activate=False)
@@ -107,7 +111,7 @@ class Server(ThreadingHTTPServer):
         super().server_close()
 
     def process_request(self, request, client_address):
-        if not self.slots.acquire(blocking=False):   # A seventh connection at once: 503, never queued.
+        if not self.slots.acquire(blocking=False):   # One connection too many: 503, never queued.
             head = ['HTTP/1.0 503 Service Unavailable', 'Content-Length: 0', 'Connection: close']
             head += ['%s: %s' % pair for pair in web.HEADERS.items()]
             try:
@@ -134,13 +138,14 @@ class Handler(BaseHTTPRequestHandler):
         pass   # Nothing about local callers is written anywhere.
 
     def parse_request(self):
-        """Each request takes its lane: the two approval routes their own, everything else one of the 4 chat slots
-        (a fifth at once is 503, never queued)."""
+        """Each request takes its lane: the two approval routes their own, a page file one of the 4 for files,
+        everything else one of the 4 chat slots (a fifth at once is 503, never queued)."""
         self.lane = None
         if not super().parse_request():
             return False
-        lane = self.server.lanes.get(self.path.split('?', 1)[0]) if self.command == 'POST' else None
-        lane = lane or self.server.lanes[None]
+        path = self.path.split('?', 1)[0]
+        name = path if self.command == 'POST' else 'files' if path in FILES else None
+        lane = self.server.lanes.get(name) or self.server.lanes[None]
         if not lane.acquire(blocking=False):
             self.close_connection = True
             self.answer(503, b'Busy')
@@ -212,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
         sessions = self.server.sessions
         if path == '/api/state':
             return self.json(200, self.state())
+        if path == '/api/status':   # The report of `status --web`, for /network: counts only, read-only.
+            return self.json(200, status.report(self.server.folder))
         if path == '/api/settings':   # The Settings view (section 20); its actions are POSTs below.
             return self.json(*settings_page.view(self.server.folder))
         with closing(sessions.connect()) as db:

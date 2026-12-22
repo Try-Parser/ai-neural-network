@@ -11,15 +11,24 @@
   <main class="net" aria-labelledby="net-title">
     <header class="net-head">
       <div class="net-head-text">
+        <a id="net-back" class="net-back" href="/" hidden><svg viewBox="0 0 24 24" width="20" height="20"
+          aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back to chat</a>
         <p class="net-crumb">Peer node</p>
         <h1 id="net-title">Peer network</h1>
-        <p class="net-sub">Read-only counts and identities. Setup and review decisions stay in the terminal.</p>
+        <p class="net-sub">Read-only counts and identities. Nothing can be changed here; review decisions stay in the terminal.</p>
       </div>
       <div class="net-head-actions">
         <button type="button" id="net-refresh" class="net-refresh">Refresh</button>
         <p id="net-status" class="net-status" role="status" aria-live="polite">Loading…</p>
       </div>
     </header>
+
+    <section id="net-locked" class="net-card" aria-labelledby="net-locked-title" hidden>
+      <h2 id="net-locked-title" tabindex="-1">Open this page from the chat page</h2>
+      <p>This tab has no valid key for the chat page that is running now, so it cannot show the network. On the chat
+        page, press Network and monitoring. If the chat page asks for a new address too, start chat again in the
+        terminal and open the address it prints.</p>
+    </section>
 
     <section class="net-machine" aria-labelledby="net-machine-title">
       <h2 id="net-machine-title" class="net-label" tabindex="-1">This machine</h2>

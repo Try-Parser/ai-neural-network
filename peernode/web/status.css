@@ -20,12 +20,18 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;min-height:100dvh;font-size:15px;line-height:1.5}
-.net-refresh:focus-visible,.net-table tr:focus,h2:focus{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}
+.net-refresh:focus-visible,.net-back:focus-visible,.net-table tr:focus,h2:focus{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}
 p,h1,h2,ul,dl{margin:0}
 .net{max-width:1240px;margin:0 auto;padding:24px 24px 48px;display:grid;gap:16px}
 
 /* Header */
 .net-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-bottom:4px}
+.net-back{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-bottom:4px;padding-right:8px;font-weight:600;
+  color:var(--accent);text-decoration:none}
+.net-back:hover{text-decoration:underline;text-underline-offset:3px}
+.net-back svg{flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.is-locked>:is(section,.net-grid):not(#net-locked){display:none}
+#net-locked p{margin-top:8px;max-width:72ch}
 .net-crumb{font-size:13px;color:var(--muted)}
 h1{margin-top:4px;font-size:24px;line-height:1.25;font-weight:700;letter-spacing:-.01em}
 .net-sub{margin-top:4px;font-size:14px;color:var(--muted);max-width:72ch}

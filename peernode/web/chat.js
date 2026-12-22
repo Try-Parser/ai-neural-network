@@ -20,6 +20,7 @@ function takeKey() {
     history.replaceState(history.state, '', location.pathname + location.search);   // The key leaves the address bar.
   }
   page.key = sessionStorage.getItem(KEY_NAME) || '';
+  if (page.key) $('open-network').href = '/network#k=' + page.key;   // A new tab has no storage of this one.
 }
 
 function say(text) {   // One polite live region; a repeated message still changes, so it is read again.
@@ -348,7 +349,7 @@ $('new-chat-top').addEventListener('click', startNew);
 $('side-open').addEventListener('click', openSide);
 $('side-close').addEventListener('click', () => closeSide(true));
 $('scrim').addEventListener('click', () => closeSide(true));
-// settings.js loads at the first Settings click, so a page load asks for four files at once (the server has 4 slots).
+// settings.js loads at the first Settings click, so a page load asks for four files at once (the server has 4 for files).
 $('open-settings').addEventListener('click', function loadSettings() {
   if (document.querySelector('script[src="settings.js"]')) return;   // Still loading from an earlier click.
   const script = document.createElement('script');

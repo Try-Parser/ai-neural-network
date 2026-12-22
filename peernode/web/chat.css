@@ -187,7 +187,9 @@ textarea::placeholder{color:var(--muted);opacity:1}
    below each field, the result or refusal beside its button, commands and certificates in copyable code blocks. */
 .side-settings{margin-top:auto}
 .side-settings[aria-current="page"]{background:var(--current)}
-.side-settings + .side-note{margin-top:0}
+.side-network{text-decoration:none}
+.side-out{width:16px;height:16px;margin-left:auto;color:var(--muted)}
+.side-network + .side-note{margin-top:0}
 .set .head{gap:8px}
 .btn-quiet{border-color:transparent;background:none;font-weight:500}
 .btn-quiet:hover{background:var(--hover)}
