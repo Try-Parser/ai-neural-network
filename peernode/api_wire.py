@@ -121,10 +121,10 @@ def write_key(folder, address, key, sid):
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, 'w', encoding='ascii', newline='\n') as out:
             json.dump({'origin': origin(address), 'key': key}, out)
+        identity.confirm_private(folder, temporary, sid)   # Before the move: no key is in place unproven.
         os.replace(temporary, path)
     finally:   # On Windows the move fails while another program has the old file open.
         temporary.unlink(missing_ok=True)
-    identity.confirm_private(folder, path, sid)
 
 
 def read_key(folder, address):

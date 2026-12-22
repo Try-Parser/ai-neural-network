@@ -122,6 +122,13 @@ class KeyTests(unittest.TestCase):
             api_wire.write_key(self.folder, self.address, af.KEY, 'S-1-5-21-1')
         self.assertEqual(list(self.folder.iterdir()), [])
 
+    def test_the_key_is_proven_private_before_it_is_in_place(self):
+        seen = []
+        with patch.object(identity, 'confirm_private', lambda folder, path, sid: seen.append(
+                (path.name, path.is_file(), (folder / api_wire.KEY_FILE).exists()))):
+            api_wire.write_key(self.folder, self.address, af.KEY, None)
+        self.assertEqual(seen, [(api_wire.KEY_FILE + '.new', True, False)])
+
     def test_a_key_that_is_no_header_value_is_refused_without_repeating_it(self):
         for key in ('', 'short', 'x' * 513, 'with space 123', 'line-break\r\nX: 1', 'k\u00e9y-0123456789', None):
             with self.subTest(key=key), self.assertRaises(PeerError) as caught:

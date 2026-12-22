@@ -246,14 +246,15 @@ class WriteTests(CommandCase):
         return api_wire.read_key(self.folder, provider['address']) if provider else None
 
     def test_a_stop_at_any_write_leaves_no_usable_key(self):
-        server = self.hosted(*[USED] * 5)
+        server = self.hosted(*[USED] * 6)
         for number, (owner, name) in enumerate(((nodes, 'write_config'), (api_wire, 'write_key'), (os, 'open'),
-                                                (os, 'fdopen'), (identity, 'confirm_private'))):
+                                                (os, 'fdopen'), (identity, 'confirm_private'),
+                                                (os, 'replace'))):
             self.start()
             real, seen = getattr(owner, name), []
 
             def stop(*args, **options):
-                if name in ('open', 'fdopen') and 'key' not in str(args[0]) and name == 'open':
+                if owner is os and name != 'fdopen' and api_wire.KEY_FILE not in str(args[0]):
                     return real(*args, **options)
                 seen.append(sorted(self.files()))
                 if name == 'fdopen':
@@ -263,9 +264,8 @@ class WriteTests(CommandCase):
             with self.subTest(stopped_at=name), patch.object(owner, name, stop), self.assertRaises(Stop):
                 self.api(server)
             self.assertEqual(len(seen), 1)
-            if name != 'confirm_private':   # There the new key is in place for the new server already.
-                self.assertIsNone(self.usable())
-                self.assertNotIn(api_wire.KEY_FILE, self.files())
+            self.assertIsNone(self.usable())
+            self.assertNotIn(api_wire.KEY_FILE, self.files())
             changed = number > 0
             self.assertEqual(self.config()['assistant']['url'], server.url if changed else self.old)
             self.assertEqual(self.config()['accept'], {'on': not changed, 'daily': 7})
@@ -350,7 +350,7 @@ class WriteTests(CommandCase):
 
         with patch.object(identity, 'confirm_private', opened):
             code, text = self.api(server)
-        self.assertEqual(code, 2)
+        self.assertEqual((code, self.usable()), (2, None))
         for line in (setup.ACCEPT_ENDED, setup.KEY_COPY, 'Run assistant api again.'):
             self.assertIn(line, text)
         self.assertNotIn(NEW_KEY, text)
