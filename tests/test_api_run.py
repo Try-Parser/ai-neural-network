@@ -268,6 +268,16 @@ class RefusalTests(RunCase):
         cut = af.reply(body=af.stream(af.delta(''), done=False))   # No proper end: the server went silent.
         self.assertEqual(self.play(cut, own=True)[0].note, api_run.LOCAL_SILENT)
 
+    def test_a_run_cut_before_any_answer_is_not_told_as_silent(self):
+        for reason, line in api_run.UNFINISHED.items():
+            cut = af.reply(body=af.stream(af.delta(''), af.delta(finish=reason)))
+            for plays in ([cut], [af.reply(body=af.stream(af.search())), cut]):
+                for own, hosted in ((True, False), (True, True), (False, False)):
+                    with self.subTest(reason=reason, plays=len(plays), own=own, hosted=hosted):
+                        run, text, server = self.play(*plays, own=own, hosted=hosted)
+                        self.assertEqual((run.status, run.until, run.note, text, server.connections),
+                                         ('failed', None, None, line, len(plays)))
+
     def test_an_own_run_on_this_computer_only_fails(self):
         for play, note in ((af.refused(429, 'insufficient_quota'), api_run.LOCAL_REFUSED % 429),
                            (af.refused(402), api_run.LOCAL_REFUSED % 402), (af.refused(503), api_run.LOCAL_REFUSED % 503),

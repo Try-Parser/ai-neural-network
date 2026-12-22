@@ -204,9 +204,9 @@ class ApiRun:
             self._check()
             text, reason, calls = self._turn(self._body(messages), key)
             answered = answered or bool(text)
-            if reason in UNFINISHED:   # Its calls may be cut too: none runs.
+            if reason in UNFINISHED:   # Its calls may be cut too: none runs. The line tells it, no note repeats it.
                 self._say(UNFINISHED[reason])
-                break
+                return Outcome('ok' if answered else 'failed')
             if not calls:
                 if not answered:   # A proper end with nothing in it: the server did answer.
                     return Outcome('failed', None, NO_WORDS if self.own else None)
@@ -214,7 +214,7 @@ class ApiRun:
             if number == self.requests:
                 return self._ended('failed')
             self._answer(messages, text, calls)
-        return Outcome('ok') if answered else self._ended('failed')
+        return Outcome('ok')
 
     def _body(self, messages):
         effort = self.provider['effort']
