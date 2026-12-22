@@ -42,6 +42,11 @@ CHANGED = ('The assistant was changed while this prompt waited. Start a new chat
 DAMAGED = 'The stored provider is not valid; run assistant api again in the terminal.'
 
 
+def whole(text):
+    """The text with every lone half of a surrogate pair as `?`: the chat store and an assistant take valid text only."""
+    return text.encode('utf-8', 'replace').decode('utf-8')
+
+
 def wire_size(text):
     """Bytes the text takes inside a JSON line written with ensure_ascii (the prompt request line)."""
     return len(json.dumps(text)) - 2
@@ -293,6 +298,7 @@ class Handler(BaseHTTPRequestHandler):
         if (session is not None and (not isinstance(session, int) or isinstance(session, bool))) or set(body) - {
                 'session', 'text'} or not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT:
             return self.json(400, {'error': 'A prompt is 1 to 8,000 characters.'})
+        text = whole(text)
         try:
             member, sessions = Node(self.server.folder), self.server.sessions
         except PeerError as error:   # No key yet, or an unreadable config.json: nothing is stored or sent.
@@ -329,8 +335,8 @@ class Handler(BaseHTTPRequestHandler):
                     gone.append(True)   # The page went away (its Stop aborts the fetch): the run is stopped.
                 return not gone
 
-        def on_text(chunk):   # Outside text may hold half a surrogate pair, which the chat store cannot keep.
-            chunk = chunk.encode('utf-8', 'replace').decode('utf-8')
+        def on_text(chunk):
+            chunk = whole(chunk)
             parts.append(chunk)
             emit({'t': 'text', 'd': chunk})
 

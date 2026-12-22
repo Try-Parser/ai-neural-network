@@ -203,6 +203,16 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q'})[0], 409)
         self.assertEqual(self.request('/api/send', {'session': None, 'text': 'q' * 8001})[0], 400)
 
+    def test_a_prompt_that_is_not_valid_unicode_is_stored_and_answered(self):
+        environ, record, _ = fc.plan(self, [fc.init_event(), fc.text('Hi.'), fc.result('Hi.')])
+        with patch.dict(os.environ, FAKE_CLAUDE_PLAN=environ['FAKE_CLAUDE_PLAN']):
+            lines = self.send('half \ud800 pair')   # A page may cut an escaped character in two.
+        self.assertEqual(lines[-1]['status'], 'ok')
+        self.assertIn('half ? pair', json.loads(record.read_text(encoding='utf-8'))['stdin'])
+        detail = json.loads(self.request('/api/sessions/%d' % lines[0]['id'])[2])
+        self.assertEqual((detail['title'], detail['messages'][0]['text']), ('half ? pair', 'half ? pair'))
+        self.assertEqual(detail['messages'][1]['status'], 'ok')
+
     def test_the_page_never_names_who_answers(self):
         state = json.loads(self.request('/api/state')[2])
         self.assertEqual(state, {'machine': 'alice', 'assistant': 'claude', 'staysHere': False})
