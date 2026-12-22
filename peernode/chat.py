@@ -323,7 +323,8 @@ class Handler(BaseHTTPRequestHandler):
                     gone.append(True)   # The page went away (its Stop aborts the fetch): the run is stopped.
                 return not gone
 
-        def on_text(chunk):
+        def on_text(chunk):   # Outside text may hold half a surrogate pair, which the chat store cannot keep.
+            chunk = chunk.encode('utf-8', 'replace').decode('utf-8')
             parts.append(chunk)
             emit({'t': 'text', 'd': chunk})
 

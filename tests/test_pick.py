@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import claude_fixture as fc
 import peer_fixture as fixture
-from peernode import assistant, chat, client, lock, node as nodes, pick, store
+from peernode import assistant, chat, client, exchange, lock, node as nodes, pick, store
 
 ROOT = Path(__file__).resolve().parents[1]
 MEMBERS = ('bob', 'carol', 'dave', 'erin')
@@ -94,6 +94,14 @@ class PickTests(unittest.TestCase):
         self.assertEqual(lines[1], {'t': 'machine', 'name': self.calls[0]})
         self.assertEqual(self.answer_row(), {'role': 'assistant', 'target': self.calls[0], 'text': 'from a member',
                                              'status': 'ok'})
+
+    def test_a_members_text_that_is_not_valid_unicode_is_stored_and_the_send_ends(self):
+        self.configure(assistant={'kind': 'none'})
+        line = json.dumps({'t': 'text', 'd': 'half \ud800 pair'}).encode()   # As it comes from the member.
+        self.plays = [([exchange.parse_prompt_line(line)['d']], 'ok')]
+        lines = self.send()
+        self.assertEqual(lines[-2:], [{'t': 'text', 'd': 'half ? pair'}, {'t': 'done', 'status': 'ok'}])
+        self.assertEqual((self.answer_row()['text'], self.answer_row()['status']), ('half ? pair', 'ok'))
 
     def test_a_busy_machine_goes_to_a_member(self):
         self.plays = [(['from a member'], 'ok')]
