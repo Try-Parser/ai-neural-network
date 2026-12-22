@@ -66,6 +66,8 @@ def _ipv4_number(host):
         return None
     numbers = []
     for part in parts:
+        if not re.fullmatch(r'0[xX][0-9a-fA-F]*|[0-9]+', part):   # int() also reads 1_0, +8, -1 and 0o127.
+            return None
         try:
             if part[:2].lower() == '0x':
                 numbers.append(int(part[2:] or '0', 16))

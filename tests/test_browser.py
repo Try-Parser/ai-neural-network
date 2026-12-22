@@ -198,6 +198,12 @@ class TableTests(unittest.TestCase):
             self.assertEqual(lines[:2], [['Open', host], ['Path', path]], ascii(url))
         self.assertEqual(steps.check(P + 'navigate', {'url': 'localhost:%d' % CHAT_PORT}, PORTS)[0], steps.OWN_PORT)
 
+    def test_a_number_only_python_reads_is_shown_as_the_name_chrome_opens(self):   # Hosts came from Node 22.
+        for host in ('127.0.0.1_0', '0x7f_000001', '+8', '0o127', '-1'):
+            with self.subTest(host):
+                lines = steps.check(P + 'navigate', {'url': 'https://%s/' % host}, PORTS)[1]['lines']
+                self.assertEqual(lines[0], ['Open', host])
+
     def test_no_tool_row_and_the_scheme_only_when_not_https(self):
         secure = steps.check(P + 'navigate', {'url': 'https://example.com/'}, PORTS)[1]['lines']
         plain = steps.check(P + 'navigate', {'url': 'http://example.com/'}, PORTS)[1]['lines']
