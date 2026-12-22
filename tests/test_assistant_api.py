@@ -36,7 +36,10 @@ class CommandCase(unittest.TestCase):
 
     def setUp(self):
         self.cli = fixture.cli()
-        self.folder = af.light_node(self).folder
+        first = af.light_node(self)
+        self.folder = first.folder / 'data'   # tempfile gives its own folder more accounts on Windows.
+        identity.prepare_folder(self.folder)
+        nodes.write_config(self.folder, first.config)
         (self.folder / identity.NODE_KEY).write_text('member key', encoding='ascii')
         self.asked = []
 
@@ -251,6 +254,8 @@ class WriteTests(CommandCase):
                 if name in ('open', 'fdopen') and 'key' not in str(args[0]) and name == 'open':
                     return real(*args, **options)
                 seen.append(sorted(self.files()))
+                if name == 'fdopen':
+                    os.close(args[0])
                 raise Stop()
 
             with self.subTest(stopped_at=name), patch.object(owner, name, stop), self.assertRaises(Stop):
@@ -332,9 +337,13 @@ class WriteTests(CommandCase):
                 raise PermissionError(NEW_KEY)
             replace(source, target)
 
+        def broken(descriptor, *args, **options):
+            os.close(descriptor)
+            raise PermissionError(NEW_KEY)
+
         for patcher in (patch.object(identity, 'confirm_private', readable), patch.object(os, 'replace', locked),
                         patch.object(identity, 'confirm_private', side_effect=subprocess.TimeoutExpired('x', 20)),
-                        patch.object(os, 'fdopen', side_effect=PermissionError(NEW_KEY))):
+                        patch.object(os, 'fdopen', broken)):
             self.start()
             with self.subTest(), patcher:
                 code, text = self.api(server)
