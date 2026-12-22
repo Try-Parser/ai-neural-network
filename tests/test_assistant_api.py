@@ -86,6 +86,8 @@ class SetUpTests(CommandCase):
     def test_a_hosted_provider_is_checked_and_saved(self):
         server = self.hosted(USED)
         self.limit(time.time() + 900)
+        if os.name != 'nt':
+            self.folder.chmod(0o755)   # Opened up since init: closed again before the key is written.
         with patch.object(subprocess, 'run', wraps=subprocess.run) as ran:
             code, text = self.api(server, '--effort', 'none')
         self.assertEqual(code, 0, text)
@@ -95,6 +97,7 @@ class SetUpTests(CommandCase):
         self.assertEqual(json.loads(self.files()[api_wire.KEY_FILE]), {'origin': origin, 'key': NEW_KEY})
         if os.name != 'nt':
             self.assertEqual((self.folder / api_wire.KEY_FILE).stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
         line, headers, _ = server.requests[0]
         body = server.bodies[0]
         self.assertEqual((line, headers['authorization'], len(server.requests)),

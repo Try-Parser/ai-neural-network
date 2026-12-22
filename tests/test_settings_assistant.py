@@ -60,6 +60,19 @@ class AssistantSettingsTests(unittest.TestCase):
                                          (200, {'lines': ['done']}))
                         change.assert_called_once_with(folder, chosen)
 
+    def test_the_confirmed_choice_really_deletes_the_key_file(self):
+        for chosen, entry in (('claude', PINNED), ('none', {'kind': 'none'})):
+            page, folder = self.page(HOSTED, accept={'on': True, 'daily': 5})
+            key, before = folder / 'api.key.PRIVATE', fixture.config_of(folder)
+            with self.subTest(chosen=chosen), patch.object(setup.assistant, 'pin', return_value=dict(PINNED)):
+                self.assertIn('confirm', page.post('assistant', {'kind': chosen})[1])
+                self.assertEqual((key.is_file(), fixture.config_of(folder)), (True, before))
+                status, answer = page.post('assistant', {'kind': chosen, 'confirm': True})
+                self.assertEqual((status, key.exists()), (200, False), answer)
+                self.assertIn(setup.KEY_DELETED, answer['lines'])
+                self.assertEqual((fixture.config_of(folder)['assistant'], fixture.config_of(folder)['accept']['on']),
+                                 (entry, False))
+
     def test_no_key_no_question_and_a_left_over_key_still_asks(self):
         page, folder = self.page(LOCAL, key=False)
         self.assertNotIn('confirm', page.post('assistant', {'kind': 'none'})[1])
