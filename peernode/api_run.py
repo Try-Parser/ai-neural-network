@@ -41,6 +41,7 @@ KEY_REFUSED = 'The provider refused the key (401).'
 NO_MODEL = 'The provider does not know this model (404).'
 REQUEST_REFUSED = 'The provider refused the request (%d).'
 LOCAL_SILENT = 'The model server on this computer did not answer.'
+NO_WORDS = 'The model ended without an answer. Send it again, or try another model.'
 LOCAL_REFUSED = 'The model server on this computer is busy or refused (%d).'
 NO_KEY = 'No key is stored for this provider; run assistant api again in the terminal.'
 Outcome = namedtuple('Outcome', 'status until note', defaults=(None, None))
@@ -207,6 +208,8 @@ class ApiRun:
                 self._say(UNFINISHED[reason])
                 break
             if not calls:
+                if not answered:   # A proper end with nothing in it: the server did answer.
+                    return Outcome('failed', None, NO_WORDS if self.own else None)
                 break
             if number == self.requests:
                 return self._ended('failed')

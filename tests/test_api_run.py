@@ -252,6 +252,22 @@ class RefusalTests(RunCase):
                     self.assertEqual(None if run.until is None else round((run.until - time.time()) / 3600), hours)
                     self.assertEqual(server.connections, 1)   # No retry.
 
+    def test_a_model_that_ends_with_nothing_is_not_told_as_silent(self):
+        empty = af.reply(body=af.stream(   # Recorded from a small model on this computer.
+            {'id': 'chatcmpl-1', 'object': 'chat.completion.chunk', 'created': 1797967237, 'model': 'small', 'choices': [
+                {'index': 0, 'delta': {'role': 'assistant', 'content': ''}, 'finish_reason': None}]},
+            {'id': 'chatcmpl-1', 'object': 'chat.completion.chunk', 'created': 1797967237, 'model': 'small', 'choices': [
+                {'index': 0, 'delta': {}, 'finish_reason': 'stop'}]}))
+        note = 'The model ended without an answer. Send it again, or try another model.'
+        for plays in ([empty], [af.reply(body=af.stream(af.search())), empty]):
+            for own, hosted in ((True, False), (True, True), (False, False)):
+                with self.subTest(plays=len(plays), own=own, hosted=hosted):
+                    run, text, server = self.play(*plays, own=own, hosted=hosted)
+                    self.assertEqual((run.status, run.until, run.note, text, server.connections),
+                                     ('failed', None, note if own else None, '', len(plays)))
+        cut = af.reply(body=af.stream(af.delta(''), done=False))   # No proper end: the server went silent.
+        self.assertEqual(self.play(cut, own=True)[0].note, api_run.LOCAL_SILENT)
+
     def test_an_own_run_on_this_computer_only_fails(self):
         for play, note in ((af.refused(429, 'insufficient_quota'), api_run.LOCAL_REFUSED % 429),
                            (af.refused(402), api_run.LOCAL_REFUSED % 402), (af.refused(503), api_run.LOCAL_REFUSED % 503),
