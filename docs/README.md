@@ -173,6 +173,10 @@ checks, read-only, counts only, no form, refreshed on open and on Refresh. Each 
 busy or idle, its session count and the status age; the terminal `status` adds each session's folder, client and
 start, and the web page never shows folder or client names.
 
+The web page also draws a network map with this machine in the centre. A line is one of this machine's own links: thick
+for a direct exchange in the last 15 minutes, thin for an older one, dashed for a member known only through others. The
+node cannot see links between two other machines, so none is drawn.
+
 ## Chat page and delegated prompts
 
 `peernode.py chat [--port N]` serves a chat page on `http://127.0.0.1:8788/` until Ctrl+C: a list of saved chats,
