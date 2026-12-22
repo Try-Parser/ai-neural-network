@@ -177,6 +177,11 @@ The web page also draws a network map with this machine in the centre. A line is
 for a direct exchange in the last 15 minutes, thin for an older one, dashed for a member known only through others. The
 node cannot see links between two other machines, so none is drawn.
 
+The chat page (next section) has the same page: **Network and monitoring** in its sidebar opens it in a new tab at
+`/network` on the chat page's own address, so `chat` is the only command to start. `status --web` stays for servers
+without a chat page. At `/network` the report needs the chat page's key, which the link carries after `#k=` and the page
+takes out of the address bar; a tab left from an earlier `chat` says to open it from the chat page again.
+
 ## Chat page and delegated prompts
 
 `peernode.py chat [--port N]` serves a chat page on `http://127.0.0.1:8788/` until Ctrl+C: a list of saved chats,
@@ -316,7 +321,7 @@ chains still verify; `review` shows why, never the text.
 | A man in the middle | Only `network.crt` is trusted; the certificate must name the member an address claims |
 | A stolen member key | `revoke --after-seq`, relayed first in every exchange; the member re-keys |
 | A malicious member | Can push misleading lessons (inert until Use), read published entries and withhold relays; cannot forge another member's entries, register or revoke anyone, or make another machine run anything |
-| A local process | The status page is loopback only with Host and Origin checks; any local program can read its counts while it runs. The chat page also needs its per-start key on every call, no CORS, no cookie |
+| A local process | The status page is loopback only with Host and Origin checks; any local program can read its counts while it runs. The chat page also needs its per-start key on every call (the report behind its `/network` page included), no CORS, no cookie |
 | A member sending prompts | Only to a machine with `accept on`, within its daily cap, one at a time, 180 s; the model there has only the cache search; the answer goes back only to the asker |
 
 ## Resource budget
