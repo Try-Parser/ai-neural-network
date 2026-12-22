@@ -5,6 +5,8 @@ start a run: store.py needs this module, and assistant.py and tools.py need stor
 """
 from . import api_wire
 
+DAMAGED = 'The stored provider is not valid; run assistant api again in the terminal.'
+
 
 def _entry(config):
     found = config.get('assistant')
@@ -32,16 +34,17 @@ def label(config):
     return 'Claude Code' if kind(config) == 'claude' else ''
 
 
-def stays_here(config):
-    """An own chat must not leave this computer: the assistant is an api server that is not a valid hosted one (a
-    damaged entry counts as local, because nobody can say it was not)."""
+def damaged(config):
+    """The stored entry names an api server and fails its check (address, model or effort): nothing answers here."""
     entry = _entry(config)
-    if entry.get('kind') != 'api':
-        return False
-    try:
-        return api_wire.loopback(api_wire.parse_url(entry.get('url')))
-    except api_wire.PeerError:
-        return True
+    return entry.get('kind') == 'api' and api_wire.provider(entry) is None
+
+
+def stays_here(config):
+    """An own chat must not leave this computer: the assistant is a server on it, or a damaged api entry, because
+    nobody can say what the owner had chosen."""
+    provider = api_wire.provider(_entry(config))
+    return api_wire.loopback(provider['address']) if provider is not None else damaged(config)
 
 
 def own_run(node, script, prompt, chrome=None, on_asked=None):

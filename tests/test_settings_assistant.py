@@ -110,7 +110,8 @@ class AssistantSettingsTests(unittest.TestCase):
             self.assertNotIn('another machine in your network may read', words)
         page, folder = self.page()
         for entry, kind in (({'kind': 'none'}, 'none'), (PINNED, 'claude'),
-                            (af.entry('http://models.example.test/v1'), 'damaged')):
+                            (af.entry('http://models.example.test/v1'), 'damaged'),
+                            (af.entry(HOSTED, model='a b'), 'damaged'), (af.entry(HOSTED, effort='most'), 'damaged')):
             config = dict(fixture.config_of(folder), assistant=entry)
             settings_page.nodes.write_config(folder, config)
             machine = page.state()['machine']

@@ -463,7 +463,7 @@ def accept(folder, on, daily=20, confirm=lambda warnings: True):
         nodes.write_config(folder, config)
         return ['Delegated prompts: off.']
     if not providers.can_answer(config):
-        raise PeerError(NO_ASSISTANT)
+        raise PeerError(providers.DAMAGED if providers.damaged(config) else NO_ASSISTANT)
     if not isinstance(daily, int) or isinstance(daily, bool) or not 1 <= daily <= 500:
         raise PeerError('--daily is 1 to 500.')
     warnings = ([] if config.get('share') else [LISTEN_NOTE]) + _costs(config, daily)

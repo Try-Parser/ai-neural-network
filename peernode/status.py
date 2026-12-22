@@ -52,11 +52,12 @@ def _state(row, author, revoked_names, peer):
 
 
 def _prompts(db, config, now):
-    """Assistant kind, the accept switch, the own offer and prompts served today (format 4 stores only)."""
+    """Assistant kind (`damaged` when its stored entry fails its check), the accept switch, the own offer and prompts
+    served today (format 4 stores only)."""
     accept = config.get('accept') or {}
-    part = {'assistant': providers.kind(config), 'accept': bool(accept.get('on')),
-            'dailyCap': int(accept.get('daily', 20)), 'offer': {'state': 'off', 'until': 0}, 'servedToday': 0,
-            'servedByMember': {}}
+    part = {'assistant': 'damaged' if providers.damaged(config) else providers.kind(config),
+            'accept': bool(accept.get('on')), 'dailyCap': int(accept.get('daily', 20)),
+            'offer': {'state': 'off', 'until': 0}, 'servedToday': 0, 'servedByMember': {}}
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='prompt_usage'").fetchone():
         return part, {}
     served = store.served_today(db, now)
@@ -164,7 +165,8 @@ def as_text(report):
              'Network fingerprint %s' % (machine['networkFingerprint'] or 'unknown'),
              'Waiting for review: %d incoming, %d outgoing' % (waiting['incoming'], waiting['outgoing']),
              'Assistant %s  accept prompts: %s (daily cap %d)  offer: %s  served today: %d' % (
-                 machine['assistant'], 'on' if machine['accept'] else 'off', machine['dailyCap'],
+                 'damaged (run assistant api again)' if machine['assistant'] == 'damaged' else machine['assistant'],
+                 'on' if machine['accept'] else 'off', machine['dailyCap'],
                  _offer_text(machine['offer']), machine['servedToday']), '',
              'Members (%d):' % len(report['members'])]
     for member in report['members']:

@@ -17,7 +17,8 @@ import api_fixture as af
 import claude_fixture as fc
 import peer_fixture as fixture
 from peernode import (api_run, api_wire, approval, assistant, chat, client, lock, node as nodes, pick, providers,
-                      status, store, tools)
+                      setup, status, store, tools)
+from peernode.crypto import PeerError
 
 ROOT = af.ROOT
 CLAUDE = {'kind': 'claude', 'path': 'claude', 'version': '2.1.281'}
@@ -32,12 +33,14 @@ class ProviderTests(unittest.TestCase):
                 (af.entry(HOSTED), 'api', 'test-model at ' + af.HOST, False),
                 (af.entry('http://[::1]:8080/v1'), 'api', 'test-model at [::1]', True),
                 (af.entry('https://127.0.0.2/v1'), 'api', 'test-model at 127.0.0.2', True),
-                (af.entry(LOCAL, model='a b'), 'none', '', True), (af.entry(HOSTED, model=''), 'none', '', False),
+                (af.entry(LOCAL, model='a b'), 'none', '', True), (af.entry(HOSTED, model=''), 'none', '', True),
+                (af.entry(HOSTED, effort='most'), 'none', '', True),
                 (af.entry('http://192.168.1.5/v1'), 'none', '', True), ({'kind': 'api'}, 'none', '', True)):
             config = {} if entry is None else {'assistant': entry}
             with self.subTest(entry=entry):
                 self.assertEqual((providers.kind(config), providers.label(config), providers.stays_here(config),
                                   providers.can_answer(config)), (kind, label, stays, kind != 'none'))
+                self.assertIs(providers.damaged(config), stays and kind == 'none')
 
     def test_claude_runs_are_built_as_before(self):
         node, script = af.light_node(self, assistant=CLAUDE), ROOT / 'peernode.py'
@@ -79,6 +82,17 @@ class ProviderTests(unittest.TestCase):
         text = json.dumps(report) + status.as_text(report)
         for word in (af.HOST, 'test-model', 'https:'):
             self.assertNotIn(word, text)
+
+    def test_the_terminal_says_that_a_stored_entry_is_damaged(self):
+        for entry in (af.entry('http://192.168.1.5/v1'), af.entry(HOSTED, model='a b'), af.entry(HOSTED, effort='most')):
+            node = af.light_node(self, assistant=entry, accept={'on': True, 'daily': 5})
+            with self.subTest(entry=entry):
+                report = status.report(node.folder)
+                self.assertEqual((report['machine']['assistant'], report['machine']['offer']['state']), ('damaged', 'off'))
+                self.assertIn('Assistant damaged (run assistant api again)', status.as_text(report))
+                with self.assertRaises(PeerError) as told:
+                    setup.accept(node.folder, True)
+                self.assertEqual(str(told.exception), providers.DAMAGED)
 
 
 class HostCase(unittest.TestCase):
@@ -170,8 +184,9 @@ class OwnChatTests(HostCase):
         self.stays(api_run.LOCAL_SILENT)   # Down.
         with lock.try_hold(self.node.folder / assistant.RUN_LOCK):
             self.stays(chat.BUSY_HERE)
-        self.configure(self.node.folder, assistant=af.entry('http://192.168.1.5/v1'))
-        self.stays(chat.DAMAGED)
+        for entry in (af.entry('http://192.168.1.5/v1'), af.entry(HOSTED, model=''), af.entry(HOSTED, effort='most')):
+            self.configure(self.node.folder, assistant=entry)
+            self.stays(providers.DAMAGED)
 
     def test_a_limit_a_delegated_run_stored_does_not_send_the_own_chat_away(self):
         self.model(self.node.folder, af.reply(body=af.words('Hi.')))
@@ -199,7 +214,7 @@ class OwnChatTests(HostCase):
         with self.changed_while_waiting(CLAUDE, af.entry(LOCAL)):   # The other way round: it stays here from now on.
             self.stays(api_run.LOCAL_SILENT)
         with self.changed_while_waiting(CLAUDE, af.entry('damaged')):
-            self.stays(chat.DAMAGED)
+            self.stays(providers.DAMAGED)
         with self.changed_while_waiting(CLAUDE, {'kind': 'none'}):
             self.assertEqual([line['t'] for line in self.send()], ['machine', 'text', 'done'])
         self.assertEqual(len(self.sent), 1)

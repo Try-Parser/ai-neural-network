@@ -39,7 +39,6 @@ CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
 BUSY_HERE = 'This computer is busy with another prompt; try again when it ends.'
 CHANGED = ('The assistant was changed while this prompt waited. Start a new chat: this one\'s earlier messages '
            'would go to the new assistant.')
-DAMAGED = 'The stored provider is not valid; run assistant api again in the terminal.'
 
 
 def whole(text):
@@ -424,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
             if keep and not stays:
                 return failed(CHANGED)
             if not providers.can_answer(member.config):
-                return failed(DAMAGED) if stays else ('off', None)
+                return failed(providers.DAMAGED) if stays else ('off', None)
             broker, chrome = self.browser(member, emit)
             run = providers.own_run(member, self.server.script, prompt, chrome, on_asked)
             if broker is not None:
