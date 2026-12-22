@@ -7,6 +7,7 @@ shared; nothing is published or used without the owner's approval at a terminal.
 Each machine's own settings (name, joining a network, seeds, sharing, the assistant) can also be changed on the
 Settings view of its local chat page; the network key and its passphrase stay in the terminal. One command,
 `peernode.py chat`, gives you every page: the chat, Settings, and **Network and monitoring** in its sidebar.
+`peernode.py chat --shortcut` writes a file you double-click to open it.
 
 - Install and use: [docs/README.md](docs/README.md)
 - Decision record: [docs/adr/0001-peer-node.md](docs/adr/0001-peer-node.md)

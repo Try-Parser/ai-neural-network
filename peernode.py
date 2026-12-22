@@ -8,7 +8,8 @@ Member:        init --name N [--rotate] | join N.crt network.crt --network-finge
                serve | mcp | review | status [--web [--port N]]
 Chat:          assistant claude|none
                assistant api --url URL --model NAME [--effort none|low|medium|high] [--no-key]
-               accept on [--daily N] | accept off | browser on|off | chat [--port N]
+               accept on [--daily N] | accept off | browser on|off
+               chat [--port N] [--shortcut]   (--shortcut writes a file to double-click)
 Network owner: network init [--on-listening-machine] | network register node.csr --name N [--replace F --after-seq S]
                network revoke <name|fingerprint> --after-seq S
 """
@@ -21,8 +22,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script folder from sys.path.
 
-from peernode import (api_wire, assistant, browser, chat, identity, install, lock, node as nodes, server, setup, status,  # noqa: E402
-                      store, tools, web)
+from peernode import (api_wire, assistant, browser, chat, identity, install, lock, node as nodes, server, setup, shortcut,  # noqa: E402
+                      status, store, tools, web)
 from peernode.crypto import PeerError, floor_check  # noqa: E402
 from peernode.review import review  # noqa: E402
 from peernode.screen import Screen  # noqa: E402
@@ -132,6 +133,8 @@ def cmd_browser(args):
 
 
 def cmd_chat(args):
+    if args.shortcut:
+        return show(shortcut.write(SCRIPT, args.folder, args.port))
     return chat.serve(args.folder, args.port, SCRIPT, open_page=not args.no_open)
 
 
@@ -157,7 +160,10 @@ def cmd_remove(args):
     if config.get('share'):
         member = nodes.Node(args.folder)
         off = lambda: show(setup.share_off(member, Service(app)))   # noqa: E731
+    script = app.resolve() / SCRIPT.name   # As the launcher names it; resolved while the folder is still there.
     install.remove(app, args.folder, share_off=off, purge=args.purge_data)
+    for line in shortcut.remove(script):
+        print(line)
 
 
 def parser():
@@ -219,6 +225,7 @@ def parser():
     item = sub.add_parser('chat')
     item.add_argument('--port', type=int, default=8788)
     item.add_argument('--no-open', action='store_true', help='print the address only (servers, SSH)')
+    item.add_argument('--shortcut', action='store_true', help='write a file to double-click that runs this, and exit')
     item.set_defaults(run=cmd_chat)
     item = sub.add_parser('mcp')
     item.add_argument('--chat', action='store_true', help=argparse.SUPPRESS)
@@ -242,6 +249,8 @@ def main(argv=None):
             parser().error('assistant api needs --url and --model')
         if args.kind != 'api' and (args.url or args.model or args.effort or args.no_key):
             parser().error('--url, --model, --effort and --no-key belong to assistant api')
+    if args.command == 'chat' and args.shortcut and args.no_open:
+        parser().error('--shortcut opens the page; it does not go with --no-open')
     try:
         floor_check()
         return args.run(args) or 0

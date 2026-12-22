@@ -44,9 +44,9 @@ Older systems (Debian 11, Ubuntu 20.04, Apple's built-in Python) lack the floor;
    machine on an older version shows as offline to updated machines. Back to the previous release: stop `serve`, run
    `UPDATE meta SET value='4' WHERE key='format'` on `~/.peer-node/peer.sqlite3` (format-4 code ignores the
    `statuses` table), then install the older tree.
-4. Remove: `peernode.py remove` (it runs `share off` first while sharing, removes the service and the app folder);
-   `--purge-data` also deletes the data folder after you type `yes`, and is refused while `network.key.PRIVATE` or
-   `issued.json` is there (move them to your offline backup first). Remove the MCP client entries by hand.
+4. Remove: `peernode.py remove` (it runs `share off` first while sharing, removes the service, the app folder and the
+   chat shortcut this install wrote); `--purge-data` also deletes the data folder after you type `yes`, and is refused
+   while `network.key.PRIVATE` or `issued.json` is there (move them to your offline backup first). Remove the MCP client entries by hand.
 
 Below, `peernode.py` means the installed copy: `<python> -I -B <app folder>/peernode.py`.
 
@@ -197,6 +197,25 @@ offline; links open only for `http://` and `https://` addresses without a user n
 alt text, and your own messages stay plain text. A very large table, or very many emphasis marks, is drawn partly as
 plain text. Known limits: a `[label](address)` link can show text that differs from its address (hover shows the
 address); an answer can imitate the caption or failure line in its text (the real ones are separate page elements).
+
+### Open the chat page with a double-click
+
+`peernode.py chat --shortcut`, with the same `--folder` and `--port` you use for `chat`, writes one file and exits:
+
+| System | File |
+| --- | --- |
+| Windows | `Peer node chat.cmd` on your Desktop |
+| macOS | `Peer node chat.command` on your Desktop |
+| Linux | `~/.local/share/applications/peer-node-chat.desktop` (**Peer node chat** in the applications menu) |
+
+Double-click it: a terminal window opens, runs `chat`, and the page opens in your browser. Keep that window open;
+closing it stops the page. When the page is already running, a second double-click says so and waits for a key: use the
+open tab, or the address in the first window. The file holds the command only, never the page's key, which stays new
+at each start. Nothing starts by itself at sign-in.
+
+Run the same command again to change the folder or the port. A file with that name from anything else is never
+overwritten. To remove the shortcut, delete the file; `peernode.py remove` deletes it too when it belongs to that
+install. A path holding a quote, `$`, a backtick or `!` (macOS and Linux: also a backslash) is refused.
 
 The node picks who answers each send, in this order; each answer is captioned "Answered by <machine>", and a member
 that was tried first is named too ("Also sent to dave; answered by bob"). After a reload only the machine that

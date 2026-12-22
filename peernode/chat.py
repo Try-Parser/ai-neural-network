@@ -8,6 +8,7 @@ lane each for a browser step approval and the page's answer to it (section 21, a
 files: /network and the way back from it load beside a streaming answer.
 """
 from contextlib import closing
+import errno
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -42,6 +43,10 @@ FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js',
 CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
 BUSY_HERE = 'This computer is busy with another prompt; try again when it ends.'
 CHANGED = 'The assistant was changed while this prompt waited. ' + WRITTEN_HERE
+
+PORT_TAKEN = ('The chat page was not started: port %d on this computer is in use. If the chat page is already running, use its '
+              'browser tab, or open the address its own window shows. If you closed it just now, wait a minute and try '
+              'again; or give another --port.')
 
 
 def whole(text):
@@ -476,7 +481,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(folder, port, script, out=print, open_page=False):
     assistant.exit_on_stop_signals()   # A closed terminal (SIGHUP) or kill (SIGTERM) still runs the finally below.
-    server = Server(folder, port, script)
+    try:
+        server = Server(folder, port, script)
+    except OSError as error:
+        if error.filename is not None or error.errno not in (errno.EADDRINUSE, errno.EACCES):
+            raise
+        raise PeerError(PORT_TAKEN % port) from None
     address = 'http://127.0.0.1:%d/#k=%s' % (server.port, server.key)
     out('Chat page: %s\n(Ctrl+C stops it; close the tab when it stops.)' % address, flush=True)
     try:
