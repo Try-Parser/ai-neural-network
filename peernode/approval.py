@@ -283,6 +283,8 @@ def ask(port_text, arguments):
             data = response.read(MAX_BODY + 1)
         finally:
             connection.close()
+        if response.status == 503:   # The route is busy: another approval of this run is waiting.
+            return deny(ONE_AT_A_TIME)
         decision = json.loads(data.decode('utf-8')) if response.status == 200 and len(data) <= MAX_BODY else None
     except (OSError, ValueError, HTTPException, UnicodeDecodeError, RecursionError):
         return deny(NO_RUN)

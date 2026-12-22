@@ -248,6 +248,13 @@ class RouteTests(bf.BrowserCase):
                 self.assertTrue(lane.acquire(blocking=False), path)   # Free while its handler still finishes.
                 lane.release()
 
+    def test_a_busy_approval_route_reaches_the_tool_as_one_step_at_a_time(self):
+        lane = self.server.lanes['/api/approval']   # Another approval holds the route: the server answers 503.
+        self.assertTrue(lane.acquire(blocking=False))
+        self.addCleanup(lane.release)
+        self.assertEqual(approval.ask(str(self.server.port), {'tool_name': bf.NAV, 'input': {}, 'tool_use_id': 't'}),
+                         approval.deny(approval.ONE_AT_A_TIME))
+
 
 class SwitchOffTests(bf.BrowserCase):
     browser_on = False
