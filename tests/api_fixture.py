@@ -17,6 +17,7 @@ from peernode import api_wire, node as nodes, store
 from peernode.crypto import OpenSSL, find_openssl
 
 HOST = 'models.example.test'   # The hosted name of the tests; it resolves to this computer only while patched.
+OTHER = 'other.example.test'   # Resolves the same way; the server's certificate does not name it.
 KEY = 'test-key-0123456789'
 LEAF = ('[v3]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n'
         'subjectAltName=DNS:%s\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n' % HOST)
@@ -156,11 +157,11 @@ class ModelServer:
 
 
 def resolve_test_host(test_case, ca=None):
-    """HOST opens 127.0.0.1 and the default TLS context also trusts the test CA; verification stays on."""
+    """HOST and OTHER open 127.0.0.1 and the default TLS context also trusts the test CA; verification stays on."""
     real = socket.create_connection
 
     def connect(address, *args, **options):
-        return real(('127.0.0.1', address[1]) if address[0] == HOST else address, *args, **options)
+        return real(('127.0.0.1', address[1]) if address[0] in (HOST, OTHER) else address, *args, **options)
 
     patchers = [patch.object(socket, 'create_connection', connect)]
     if ca:

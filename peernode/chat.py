@@ -37,7 +37,8 @@ FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js',
          '/chat.css': ('chat.css', 'text/css; charset=utf-8')}
 CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
 BUSY_HERE = 'This computer is busy with another prompt; try again when it ends.'
-CHANGED = 'The assistant was changed while this prompt waited; send it again.'
+CHANGED = ('The assistant was changed while this prompt waited. Start a new chat: this one\'s earlier messages '
+           'would go to the new assistant.')
 DAMAGED = 'The stored provider is not valid; run assistant api again in the terminal.'
 
 

@@ -29,7 +29,11 @@ class AddressTests(unittest.TestCase):
                 ('https://localhost', 'https://127.0.0.1:443', '', True),
                 ('https://127.0.0.2/v1', 'https://127.0.0.2:443', '/v1', True),
                 ('https://[::ffff:127.0.0.1]/v1', 'https://[::ffff:7f00:1]:443', '/v1', True),
-                ('https://0.0.0.0/v1', 'https://0.0.0.0:443', '/v1', True)):
+                ('https://0.0.0.0/v1', 'https://0.0.0.0:443', '/v1', True),
+                ('https://models.localhost/v1', 'https://models.localhost:443', '/v1', True),
+                ('https://localhost.localdomain', 'https://localhost.localdomain:443', '', True),
+                ('https://notlocalhost', 'https://notlocalhost:443', '', False),
+                ('https://localhost.example.com', 'https://localhost.example.com:443', '', False)):
             with self.subTest(text=text):
                 address = api_wire.parse_url(text)
                 self.assertEqual((address.path, api_wire.loopback(address)), (path, local))
@@ -92,6 +96,21 @@ class KeyTests(unittest.TestCase):
                 patch.object(identity, 'confirm_private'):
             api_wire.write_key(self.folder, self.address, af.KEY, None)
         self.assertEqual([(args[1] & os.O_EXCL, args[2]) for args in modes], [(os.O_EXCL, 0o600)])
+
+    def test_a_failed_write_leaves_the_new_key_nowhere(self):
+        with patch.object(identity, 'confirm_private'):
+            api_wire.write_key(self.folder, self.address, 'the-older-key', None)
+            with patch.object(api_wire.os, 'replace', side_effect=PermissionError('open in another program')), \
+                    self.assertRaises(PermissionError):
+                api_wire.write_key(self.folder, self.address, af.KEY, None)
+        self.assertEqual([item.name for item in self.folder.iterdir()], [api_wire.KEY_FILE])
+        self.assertNotIn(af.KEY, (self.folder / api_wire.KEY_FILE).read_text())
+
+    def test_delete_also_removes_a_left_over_new_file(self):
+        for name in (api_wire.KEY_FILE, api_wire.KEY_FILE + '.new'):
+            (self.folder / name).write_text(af.KEY)
+        api_wire.delete_key(self.folder)
+        self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_a_folder_another_account_can_read_keeps_no_key(self):
         def shared(folder, key_path, sid):

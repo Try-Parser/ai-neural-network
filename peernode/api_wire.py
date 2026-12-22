@@ -78,7 +78,9 @@ def origin(address):
 
 
 def loopback(address):
-    """The server listens on this computer: any spelling of a loopback address, also over https."""
+    """The server listens on this computer: any spelling of a loopback address or name, also over https."""
+    if address.host.endswith('.localhost') or address.host == 'localhost.localdomain':
+        return True
     try:
         host = ipaddress.ip_address(address.host)
     except ValueError:
@@ -115,10 +117,13 @@ def write_key(folder, address, key, sid):
     path = Path(folder) / KEY_FILE
     temporary = path.with_name(path.name + '.new')
     temporary.unlink(missing_ok=True)   # A left-over file would keep its own permissions.
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, 'w', encoding='ascii', newline='\n') as out:
-        json.dump({'origin': origin(address), 'key': key}, out)
-    os.replace(temporary, path)
+    try:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, 'w', encoding='ascii', newline='\n') as out:
+            json.dump({'origin': origin(address), 'key': key}, out)
+        os.replace(temporary, path)
+    finally:   # On Windows the move fails while another program has the old file open.
+        temporary.unlink(missing_ok=True)
     identity.confirm_private(folder, path, sid)
 
 
@@ -135,7 +140,8 @@ def read_key(folder, address):
 
 
 def delete_key(folder):
-    (Path(folder) / KEY_FILE).unlink(missing_ok=True)
+    for name in (KEY_FILE + '.new', KEY_FILE):   # A write that was cut short may have left the first.
+        (Path(folder) / name).unlink(missing_ok=True)
 
 
 def chunks(readline):

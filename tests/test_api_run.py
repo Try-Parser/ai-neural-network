@@ -91,6 +91,13 @@ class RequestTests(RunCase):
             run = self.make(server.url)
             self.assertEqual((list(run.events()), run.status, server.requests), ([], 'off', []))
 
+    def test_a_trusted_certificate_of_another_host_gets_nothing(self):
+        server = self.serve(af.reply(body=af.words()), hosted=True)
+        url = server.url.replace(af.HOST, af.OTHER)
+        af.store_key(self.node.folder, url)
+        run = self.make(url)
+        self.assertEqual((list(run.events()), run.status, server.connections, server.requests), ([], 'off', 1, []))
+
     def test_a_redirect_is_never_followed(self):
         other = self.serve(af.reply(body=af.words()))
         for status in (301, 302, 307, 308):
@@ -261,6 +268,19 @@ class EndTests(RunCase):
                              (af.stream({'choices': []}, {'choices': [None]}, af.delta('A', usage={})), 'ok')):
             with self.subTest(body=body[-60:]):
                 self.assertEqual(self.play(af.reply(body=body))[0].status, status)
+
+    def test_a_finished_answer_does_not_wait_for_an_open_connection(self):
+        """After a finish_reason the end of the stream is awaited for a short time only, also while bytes drip in."""
+        body = af.HEAD + af.stream(af.delta('A'), af.delta(finish='stop'), done=False)
+        drip = [item for _ in range(200) for item in (b': x', 0.05)]   # Never a whole line.
+        with patch.object(api_run, 'END_WAIT', 1.0):
+            for rest in ([af.Hold], drip):
+                started = time.monotonic()
+                run, text, server = self.play([body, *rest], deadline=8.0)
+                self.assertEqual((run.status, text), ('ok', 'A'))
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertTrue(server.closed.wait(3))
+        self.assertEqual(api_run.END_WAIT, 5.0)
 
     def test_a_chunked_answer_cut_short_fails(self):
         body = af.stream(af.delta('A'), done=False)
