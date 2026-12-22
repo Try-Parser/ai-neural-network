@@ -135,11 +135,14 @@ window.PeerNetworkMap = (function () {
 
   // --- marks ---
 
-  function mark(member) {   // The outline tells the state without colour; the legend draws the same marks.
-    const group = shape("g", {}, "net-map-mark net-map-" + member.state);
+  function mark(member, link) {   // The outline tells the state without colour; the legend draws the same marks.
+    const unheard = link === "none" && member.state !== "revoked";   // Its state is not known, so none is claimed.
+    const group = shape("g", {}, "net-map-mark net-map-" + (unheard ? "unheard" : member.state));
     group.append(shape("circle", { r: member.address ? 17 : 13 }, "net-map-clear"));
     if (member.address) group.append(shape("circle", { r: 15.5 }, "net-map-listens"));
-    if (member.state === "offline") {
+    if (unheard) {
+      group.append(shape("circle", { r: 10 }, "net-map-hollow"));
+    } else if (member.state === "offline") {
       group.append(shape("circle", { r: 10 }, "net-map-hollow"), shape("path", { d: "M-5 0H5" }, "net-map-stroke"));
     } else if (member.state === "forked" || member.state === "flooding") {
       group.append(shape("path", { d: "M0 -11.5L11.5 8.5H-11.5Z" }, "net-map-body"),
@@ -187,8 +190,10 @@ window.PeerNetworkMap = (function () {
     const links = { recent: "Exchanged directly " + tools.ago(member.lastDirect),
       earlier: "Last exchanged directly " + tools.ago(member.lastDirect),
       relayed: "Known only through other machines", none: "Registered, nothing heard from it yet" };
-    const words = [tools.states[member.state] || member.state, links[machine.link],
-      member.address ? "Accepts connections" : "Connects outward"];
+    const words = [links[machine.link]];
+    if (machine.link === "none" && member.state === "ok") return words;
+    words.unshift(tools.states[member.state] || member.state);
+    words.push(member.address ? "Accepts connections" : "Connects outward");
     if (member.live) {
       words.push((member.live.busy ? "Busy" : "Idle") + ", " + member.live.sessionCount +
         (member.live.sessionCount === 1 ? " session" : " sessions"));
@@ -275,7 +280,7 @@ window.PeerNetworkMap = (function () {
         line = shape("path", { d: route(place.centre, spots[index], spots) }, "net-map-link net-map-link-" + machine.link);
         lines.append(line);
       }
-      put(x, y, "row-" + machine.row, mark(machine.member), machine.member.name, facts(machine, tools), line,
+      put(x, y, "row-" + machine.row, mark(machine.member, machine.link), machine.member.name, facts(machine, tools), line,
         () => tools.openRow(machine.row));
     });
     select(0);
@@ -293,7 +298,7 @@ window.PeerNetworkMap = (function () {
     const line = (link) => shape("line", { x1: -17, y1: 0, x2: 17, y2: 0 }, "net-map-link net-map-link-" + link);
     const plain = { state: "ok" };
     const rows = [[line("recent"), "Exchanged directly, last 15 min"], [line("earlier"), "Exchanged directly, longer ago"],
-      [line("relayed"), "Known only through others"], [null, "No line: nothing heard yet"],
+      [line("relayed"), "Known only through others"], [mark(plain, "none"), "Not heard from yet"],
       [selfMark(), "This machine"], [mark(plain), "OK"], [mark({ state: "offline" }), "Offline: last try failed"],
       [mark({ state: "forked" }), "Forked or flooding"], [mark({ state: "revoked" }), "Revoked"],
       [mark({ state: "ok", address: "x" }), "Outer ring: accepts connections"],
@@ -302,7 +307,7 @@ window.PeerNetworkMap = (function () {
       [mark({ state: "ok", offer: { state: "open" } }), "Bubble: open for prompts"]];
     for (const [picture, words] of rows) {
       const sample = shape("svg", { width: 36, height: 36, viewBox: "-20 -20 40 40", "aria-hidden": "true" });
-      if (picture) sample.append(picture);
+      sample.append(picture);
       const item = document.createElement("li");
       item.append(sample, words);
       list.append(item);

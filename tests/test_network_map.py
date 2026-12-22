@@ -70,6 +70,11 @@ class MapScriptTests(unittest.TestCase):
                                                                        'place.centre, spots[index], spots'])
         self.assertIn('return "M" + text(from) + ', self.text)
 
+    def test_a_machine_never_heard_from_gets_its_own_mark(self):
+        self.assertIn('const unheard = link === "none" && member.state !== "revoked"', self.text)
+        self.assertIn('"Not heard from yet"', self.text)
+        self.assertIn('.net-map-unheard{', (WEB / 'status.css').read_text(encoding='utf-8'))
+
     def test_the_page_serves_the_script(self):
         server = web.Server(fixture.Network(self).member('solo').folder, 0)
         threading.Thread(target=server.serve_forever, daemon=True).start()

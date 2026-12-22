@@ -87,6 +87,7 @@ h2 .net-quiet{font-size:13px}
 .net-map-mark{color:var(--ok)}
 .net-map-offline,.net-map-flooding{color:var(--warn)}
 .net-map-forked,.net-map-revoked{color:var(--bad)}
+.net-map-unheard{color:var(--muted)}
 .net-map-self{color:var(--accent)}
 .net-map-body,.net-map-self-body{fill:currentColor}
 .net-map-listens,.net-map-self-ring{fill:none;stroke:currentColor;stroke-width:1.75}
