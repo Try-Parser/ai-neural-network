@@ -369,11 +369,9 @@ def _choice(entry):
 
 
 def _delete_key(folder):
-    """True when a key was stored. What a stopped write left beside it goes too."""
-    path = Path(folder) / api_wire.KEY_FILE
-    stored = path.exists()
+    """True when a key was stored."""
+    stored = (Path(folder) / api_wire.KEY_FILE).exists()
     api_wire.delete_key(folder)
-    path.with_name(path.name + '.new').unlink(missing_ok=True)
     return stored
 
 
