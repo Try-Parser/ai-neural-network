@@ -86,6 +86,20 @@ class ApprovedStepTests(bf.BrowserCase):
         self.assertEqual(items[-1], {'t': 'done', 'status': 'failed'})
         self.assertIs(nodes.read_config(self.alice.folder)['browser'], True)   # Not answering is no attack.
 
+    def test_a_yes_after_the_wait_ran_out_is_refused(self):
+        shown, late, real_halt = [], [], approval.Broker.halt
+
+        def halt(broker, reason):   # The timeout is decided here and the request has not ended yet.
+            late.append(self.post('/api/approve', {'id': 't1', 'nonce': shown[0]['nonce'], 'yes': True})[0])
+            return real_halt(broker, reason)
+
+        self.plan([fc.init_event(), bf.tool_use('t1', bf.NAV, {'url': 'https://example.com'}), bf.approve('t1'),
+                   fc.text('ok'), fc.result('ok')])
+        with patch.object(approval, 'OWNER_WAIT', 0.5), patch.object(approval.Broker, 'halt', halt):
+            items = self.send(shown.append)
+        self.assertEqual(late, [409])
+        self.assertIn({'t': 'approve-end', 'id': 't1', 'outcome': 'unanswered'}, items)
+
     def test_bypass_mode_is_stopped_before_its_first_turn(self):
         self.plan([fc.init_event(permissionMode='bypassPermissions'), fc.text('acting'), fc.result('acting')])
         items = self.send()

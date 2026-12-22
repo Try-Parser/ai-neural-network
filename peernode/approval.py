@@ -176,6 +176,7 @@ class Broker:
         with self.lock:
             answer = card['answer']
             timed_out = answer is None and not self.closed   # Closed means the run ended or stopped already.
+            card['nonce'] = None   # Decided: a late click is refused, never told it answered.
             if answer == 'yes':
                 self.approved.add(ident)
                 self._remember(name, seen_input)
