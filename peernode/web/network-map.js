@@ -11,6 +11,9 @@ window.PeerNetworkMap = (function () {
   const DOTS = { cellX: 40, cellY: 40, firstX: 50, firstY: 50, stepX: 42, stepY: 42, stretch: 40, top: 24, bottom: 24 };
 
   const CLEAR = 19;   // Pixels a line keeps from the middle of a machine it passes.
+  const BENDS = [];   // How far a line leans at one and two thirds of its way, the straightest first.
+  for (let first = -96; first <= 96; first += 12) for (let second = -96; second <= 96; second += 12) BENDS.push([first, second]);
+  BENDS.sort((a, b) => Math.abs(a[0]) + Math.abs(a[1]) + Math.abs(a[0] - a[1]) - Math.abs(b[0]) - Math.abs(b[1]) - Math.abs(b[0] - b[1]));
 
   let current = null;   // { report, tools } of the last render, drawn again when the width changes.
   let drawnWidth = 0;
@@ -108,22 +111,26 @@ window.PeerNetworkMap = (function () {
   function route(from, to, others) {
     // A straight line that runs behind another machine would look like a link between the two, so it bends around it.
     const long = Math.hypot(to[0] - from[0], to[1] - from[1]);
-    const side = [(from[1] - to[1]) / long, (to[0] - from[0]) / long];
-    const near = others.filter((point) => point !== to && Math.hypot(point[0] - from[0], point[1] - from[1]) < long + 20);
+    const ahead = [(to[0] - from[0]) / long, (to[1] - from[1]) / long];
+    const at = (along, aside) => [from[0] + ahead[0] * along - ahead[1] * aside, from[1] + ahead[1] * along + ahead[0] * aside];
+    // The machines beside the way, as distances along it and aside from it.
+    const near = others.filter((point) => point !== to).map((point) => {
+      const x = point[0] - from[0], y = point[1] - from[1];
+      return [x * ahead[0] + y * ahead[1], y * ahead[0] - x * ahead[1]];
+    }).filter(([along, aside]) => along > -CLEAR && along < long + CLEAR && Math.abs(aside) < 90);
     let best = null;
-    for (let step = 0; step <= 24 && (!best || best.clear < CLEAR); step += 1) {
-      const bend = Math.ceil(step / 2) * 12 * (step % 2 ? 1 : -1);   // 0, 12, -12, 24, -24 ... pixels.
-      const pull = [(from[0] + to[0]) / 2 + side[0] * bend, (from[1] + to[1]) / 2 + side[1] * bend];
+    for (const [first, second] of BENDS) {
       let clear = Infinity;
-      for (let part = 0.04; part < 1; part += 0.04) {
-        const x = (1 - part) ** 2 * from[0] + 2 * part * (1 - part) * pull[0] + part * part * to[0];
-        const y = (1 - part) ** 2 * from[1] + 2 * part * (1 - part) * pull[1] + part * part * to[1];
-        for (const point of near) clear = Math.min(clear, Math.hypot(point[0] - x, point[1] - y));
+      for (let part = 0.03; part < 1 && (!best || clear > best.clear); part += 0.03) {
+        const rest = 1 - part, one = 3 * rest * rest * part, two = 3 * rest * part * part;
+        const along = long * (one / 3 + two * 2 / 3 + part ** 3), aside = first * one + second * two;
+        for (const point of near) clear = Math.min(clear, Math.hypot(point[0] - along, point[1] - aside));
       }
-      if (!best || clear > best.clear) best = { clear, pull };
+      if (!best || clear > best.clear) best = { clear, pulls: [at(long / 3, first), at(long * 2 / 3, second)] };
+      if (best.clear >= CLEAR) break;
     }
-    return "M" + [from, best.pull].map((point) => point.map((value) => value.toFixed(1)).join(" ")).join("Q") +
-      " " + to.map((value) => value.toFixed(1)).join(" ");
+    const text = (point) => point.map((value) => value.toFixed(1)).join(" ");
+    return "M" + text(from) + "C" + [...best.pulls, to].map(text).join(" ");
   }
 
   // --- marks ---

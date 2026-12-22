@@ -68,7 +68,7 @@ class MapScriptTests(unittest.TestCase):
         self.assertEqual(self.text.count('"net-map-link net-map-link-"'), 2)   # The legend's samples and the map.
         self.assertEqual(re.findall(r'\broute\(([^)]*)\)', self.text), ['from, to, others',
                                                                        'place.centre, spots[index], spots'])
-        self.assertIn('return "M" + [from, best.pull]', self.text)
+        self.assertIn('return "M" + text(from) + ', self.text)
 
     def test_the_page_serves_the_script(self):
         server = web.Server(fixture.Network(self).member('solo').folder, 0)
