@@ -10,7 +10,7 @@ import json
 import os
 from pathlib import Path
 
-from . import node as nodes
+from . import node as nodes, providers
 from .crypto import PeerError
 
 KEY = 'browser'
@@ -21,7 +21,7 @@ ASK_RULE = {'permissions': {'ask': ['mcp__claude-in-chrome__*']}}
 ON_LINE = ('Browser: on. Your own chat may use your Chrome browser through Claude in Chrome; every step waits for your '
            'Approve on the chat page. It does not work while Claude Code is in dontAsk mode.')
 OFF_LINE = 'Browser: off. Your own chat runs without the Chrome browser tools.'
-NEED_CLAUDE = 'Run assistant claude first: your own chat is answered by this machine\'s Claude Code.'
+NEED_CLAUDE = 'Run assistant claude first: browser steps need Claude Code on this machine.'
 
 
 def is_on(config):
@@ -31,7 +31,7 @@ def is_on(config):
 def set_switch(folder, on):
     """browser on|off; on needs Claude Code as this machine's assistant."""
     config = nodes.read_config(folder)
-    if on and (config.get('assistant') or {}).get('kind') != 'claude':
+    if on and providers.kind(config) != 'claude':
         raise PeerError(NEED_CLAUDE)
     config[KEY] = bool(on)
     nodes.write_config(folder, config)

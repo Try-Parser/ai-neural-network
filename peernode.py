@@ -6,7 +6,9 @@ Member:        init --name N [--rotate] | join N.crt network.crt --network-finge
                share --mode local|public --host H --port P [--allow RANGES] | share off
                seeds [add|remove HOST:PORT]
                serve | mcp | review | status [--web [--port N]]
-Chat:          assistant claude|none | accept on [--daily N] | accept off | browser on|off | chat [--port N]
+Chat:          assistant claude|none
+               assistant api --url URL --model NAME [--effort none|low|medium|high] [--no-key]
+               accept on [--daily N] | accept off | browser on|off | chat [--port N]
 Network owner: network init [--on-listening-machine] | network register node.csr --name N [--replace F --after-seq S]
                network revoke <name|fingerprint> --after-seq S
 """
@@ -19,7 +21,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script folder from sys.path.
 
-from peernode import (assistant, browser, chat, identity, install, lock, node as nodes, server, setup, status,  # noqa: E402
+from peernode import (api_wire, assistant, browser, chat, identity, install, lock, node as nodes, server, setup, status,  # noqa: E402
                       store, tools, web)
 from peernode.crypto import PeerError, floor_check  # noqa: E402
 from peernode.review import review  # noqa: E402
@@ -39,6 +41,12 @@ def passphrase(confirm=False):
     if confirm and getpass.getpass('Repeat the passphrase: ') != first:
         raise PeerError('The passphrases differ.')
     return first
+
+
+def provider_key(origin):
+    if not sys.stdin.isatty():
+        raise PeerError('The key is typed at a terminal, and this is not one. Nothing was changed.')
+    return getpass.getpass('API key for %s (not shown): ' % origin)
 
 
 def cmd_network_init(args):
@@ -111,7 +119,8 @@ def cmd_mcp(args):
 
 
 def cmd_assistant(args):
-    show(setup.set_assistant(args.folder, args.kind))
+    show(setup.set_assistant(args.folder, args.kind, args.url, args.model, args.effort,
+                             None if args.no_key else provider_key, lambda line: print(line, flush=True)))
 
 
 def cmd_accept(args):
@@ -194,7 +203,11 @@ def parser():
     item.add_argument('--port', type=int, default=8787)
     item.set_defaults(run=cmd_status)
     item = sub.add_parser('assistant')
-    item.add_argument('kind', choices=('claude', 'none'))
+    item.add_argument('kind', choices=('claude', 'api', 'none'))
+    item.add_argument('--url', help='api: base address of an OpenAI-compatible server, e.g. http://127.0.0.1:11434/v1')
+    item.add_argument('--model', help='api: the model name the server knows')
+    item.add_argument('--effort', choices=api_wire.EFFORTS, help='api: sent as reasoning_effort')
+    item.add_argument('--no-key', action='store_true', help='api: a server on this computer that takes no key')
     item.set_defaults(run=cmd_assistant)
     item = sub.add_parser('accept')
     item.add_argument('state', choices=('on', 'off'))
@@ -224,6 +237,11 @@ def main(argv=None):
     args = parser().parse_args(argv)
     if args.command == 'share' and args.state == 'on' and not (args.mode and args.host and args.port):
         parser().error('share needs --mode, --host and --port')
+    if args.command == 'assistant':
+        if args.kind == 'api' and not (args.url and args.model):
+            parser().error('assistant api needs --url and --model')
+        if args.kind != 'api' and (args.url or args.model or args.effort or args.no_key):
+            parser().error('--url, --model, --effort and --no-key belong to assistant api')
     try:
         floor_check()
         return args.run(args) or 0

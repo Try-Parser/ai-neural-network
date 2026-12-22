@@ -157,10 +157,10 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertIn('(R68)', setup.PAID_CREDITS_WARNING)   # The terminal text is unchanged.
         alice = self.net.member('alice')
         status, answer = Page(self, alice.folder).post('accept', {'state': 'on', 'daily': 5})
-        self.assertEqual((status, answer['error']), (400, 'Choose Claude Code above and press Save assistant.'))
+        self.assertEqual((status, answer['error']), (400, 'Choose an assistant above and press Save assistant.'))
         with self.assertRaises(PeerError) as caught:
             setup.accept(alice.folder, True, 5)
-        self.assertIn('Run assistant claude first', str(caught.exception))
+        self.assertIn('Choose an assistant first', str(caught.exception))
         status, answer = Page(self, alice.folder).post('accept', {'state': 'off'})
         self.assertEqual(status, 200)
 

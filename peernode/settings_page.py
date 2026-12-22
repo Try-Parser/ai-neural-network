@@ -26,6 +26,7 @@ PAGE_WORDS = (
     (re.compile(r' \((?:R\d+(?:, )?)+\)'), ''),
     (re.compile(r'only a listening machine \(share\)'), 'only a machine that listens'),
     (re.compile(r'^Run assistant claude first:.*'), 'Choose Claude Code above and press Save assistant.'),
+    (re.compile(r'^Choose an assistant first:.*'), 'Choose an assistant above and press Save assistant.'),
     (re.compile(r' It does not work while Claude Code is in dontAsk mode\.'), ''),
     (re.compile(r'^--daily is 1 to 500\.'), 'The number of prompts a day is 1 to 500.'),
     (re.compile(r'^--after-seq is'), 'Keep its entries up to: enter'),

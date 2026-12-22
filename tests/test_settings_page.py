@@ -185,7 +185,7 @@ class SettingsPageTests(unittest.TestCase):
     def test_accept_on_shows_the_shared_warnings_and_changes_nothing_until_confirmed(self):
         alice = self.net.member('alice')
         page = Page(self, alice.folder)
-        self.assertIn('Choose Claude Code', page.post('accept', {'state': 'on', 'daily': 5})[1]['error'])
+        self.assertIn('Choose an assistant', page.post('accept', {'state': 'on', 'daily': 5})[1]['error'])
         alice.config['assistant'] = {'kind': 'claude', 'path': 'claude', 'version': '2.1.281'}
         alice.save_config()
         status, answer = page.post('accept', {'state': 'on', 'daily': 5})

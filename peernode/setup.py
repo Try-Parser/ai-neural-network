@@ -13,7 +13,7 @@ import re
 import sqlite3
 import sys
 
-from . import assistant, client, identity, node as nodes, server, store
+from . import api_check, api_run, api_wire, assistant, client, identity, node as nodes, providers, server, store
 from .crypto import PEM_CERT, PeerError, find_openssl, member_name, normal_fingerprint
 from .screen import Screen
 from .service import Service, allow_ranges
@@ -25,6 +25,25 @@ PAID_CREDITS_WARNING = ('Warning: a plan with paid usage credits never reports a
                         'so delegated prompts can spend your money up to your spend limit (R68).')
 IDENTITY_WARNING = ('Warning: askers can learn this machine\'s assistant account e-mail address, its user name and its '
                     'home folder path from the answers (R70, R71).')
+COST_HOSTED = ("Members' prompts are paid with your key at %s: at most %d prompts a day, {0} requests each, up to {1:,} "
+               'output tokens a request and up to %d MB of input a day in all. One member can use all of it. Set a '
+               'spending limit on this key at your provider; this node cannot see your bill.')
+COST_LOCAL = ("Members' prompts run on this computer, or on the server maker's cloud if the model is a cloud model: at most "
+              '%d prompts a day, {0} requests each, up to {1:,} output tokens a request and up to %d MB of input a day in '
+              'all. One member can use all of it.')
+SEES_PROMPTS = 'Your provider receives every prompt a member sends you.'
+NO_ASSISTANT = 'Choose an assistant first: assistant claude or assistant api.'
+KEY_NEEDED = '--no-key is only for a server on this computer; any other provider needs a key.'
+BAD_MODEL = 'The model name is 1 to 128 of letters, digits and . _ : / @ + -; --effort is none, low, medium or high.'
+KEY_DELETED = 'The key stored before is deleted.'
+KEY_GOES = 'The stored key for %s will be deleted. To use this provider again you type it again in the terminal.'
+ACCEPT_ENDED = ('Prompts from members were turned off: they were allowed for another assistant and its cost. Turn them on '
+                'again if you still want them.')
+LOOPBACK_NOTE = ('This address is on this computer, but the server may pass a cloud model on to its maker (Ollama: '
+                 'OLLAMA_NO_CLOUD=1 turns that off). Local servers often start with a short context (Ollama: 4096 tokens); '
+                 'raise it, or long chats lose their beginning.')
+TOOL_USED = 'The model used the search tool in the check.'
+TOOL_NOT_USED = 'This model did not use the search tool in the check; answers will not include shared lessons.'
 LISTEN_NOTE = 'Note: only a listening machine (share) can receive prompts; this one connects outward only.'
 OVERRIDE_WARNING = 'Warning: the network key will sit on a machine that may listen; keep it offline if you can.'
 PRIVATE_KEY_REFUSED = ('Refused: that box holds a private key. A private key never leaves its machine; paste only '
@@ -332,41 +351,124 @@ def seeds(folder, action='list', seed=None):
     return ['Seeds: ' + (', '.join(current) if current else 'none')]
 
 
-def set_assistant(folder, kind):
-    config = nodes.read_config(folder)
-    if kind == 'none':
-        config['assistant'] = {'kind': 'none'}
-        nodes.write_config(folder, config)
-        return ['Assistant: none. The chat page offers shared-knowledge search and members; no model runs here.']
-    if kind != 'claude':
-        raise PeerError('The assistant is claude or none.')
+def _clear_limit(folder):
+    path = Path(folder) / nodes.STORE
+    if path.is_file():
+        with closing(store.open_store(path)) as db:
+            if store.clear_limited(db):
+                return ['The stored usage limit is cleared; a new limit text marks it again.']
+    return []
+
+
+def _choice(entry):
+    """What `accept` was turned on for: the kind, and for a server its address and model."""
+    provider = api_wire.provider(entry)
+    if provider is not None:
+        return provider['address'], provider['model']
+    return entry.get('kind') if isinstance(entry, dict) else None
+
+
+def _delete_key(folder):
+    """True when a key was stored. What a stopped write left beside it goes too."""
+    path = Path(folder) / api_wire.KEY_FILE
+    stored = path.exists()
+    api_wire.delete_key(folder)
+    path.with_name(path.name + '.new').unlink(missing_ok=True)
+    return stored
+
+
+def _switch(folder, entry):
+    """Save this assistant and return the lines. The old key goes before the configuration is written, so a stop at any
+    point never leaves a key beside the address of another server."""
+    config, lines = nodes.read_config(folder), _clear_limit(folder)
+    if _delete_key(folder):
+        lines.append(KEY_DELETED)
+    if (config.get('accept') or {}).get('on') and _choice(config.get('assistant')) != _choice(entry):
+        config['accept'] = dict(config['accept'], on=False)
+        lines.append(ACCEPT_ENDED)
+    config['assistant'] = entry
+    nodes.write_config(folder, config)
+    return lines
+
+
+def set_assistant(folder, kind, url=None, model=None, effort=None, ask_key=None, tell=lambda line: None,
+                  confirm=lambda warnings: True):
+    """assistant claude|none|api. api takes an address, a model and ask_key(origin), which returns the typed key (None:
+    the server takes no key); tell shows a line at once. claude and none delete a stored key after confirm(warnings)."""
+    if kind == 'api':
+        return _set_api(Path(folder), url, model, effort, ask_key, tell)
+    if kind not in ('claude', 'none'):
+        raise PeerError('The assistant is claude, api or none.')
     try:
-        config['assistant'] = assistant.pin()
+        entry = assistant.pin() if kind == 'claude' else {'kind': 'none'}
     except assistant.AssistantError as error:
         raise PeerError(str(error)) from None
-    nodes.write_config(folder, config)
-    return ['Assistant: Claude Code %(version)s at %(path)s' % config['assistant']]
+    if (Path(folder) / api_wire.KEY_FILE).exists():
+        old = api_wire.provider(nodes.read_config(folder).get('assistant'))
+        if not confirm([KEY_GOES % (api_wire.shown_host(old['address']) if old else 'the last provider')]):
+            raise PeerError('Not changed: the stored key and the assistant stay as they were.')
+    return _switch(folder, entry) + [
+        'Assistant: Claude Code %(version)s at %(path)s' % entry if kind == 'claude' else
+        'Assistant: none. The chat page offers shared-knowledge search and members; no model runs here.']
+
+
+def _set_api(folder, url, model, effort, ask_key, tell):
+    """Everything is checked before the key is asked, and the server answers one request before anything is saved."""
+    if not (folder / identity.NODE_KEY).is_file():   # Only an initialised data folder is known to be private.
+        raise PeerError('Run init first.')
+    address = api_wire.parse_url(url)
+    origin = api_wire.origin(address)
+    api_wire.parse_url(origin + address.path)   # Saved with its port written, which may pass the length limit.
+    entry = {'kind': 'api', 'url': origin + address.path, 'model': model, **({'effort': effort} if effort else {})}
+    provider = api_wire.provider(entry)
+    if provider is None:
+        raise PeerError(BAD_MODEL)
+    if ask_key is None and not api_wire.loopback(address):
+        raise PeerError(KEY_NEEDED)
+    key = None if ask_key is None else api_wire.check_key(ask_key(origin))
+    tell('Asking %s one short question to check it ...' % origin)
+    used = api_check.uses_search(provider, key)
+    sid = identity.prepare_folder(folder)
+    lines = _switch(folder, entry)
+    if key is not None:
+        try:
+            api_wire.write_key(folder, address, key, sid)
+        except Exception as error:   # Not stored, or not proven private. The assistant is changed: say both.
+            _delete_key(folder)
+            why = str(error) if isinstance(error, PeerError) else 'the key file could not be written or checked.'
+            raise PeerError('\n'.join(lines + ['The assistant was changed, but no key is stored for it: ' + why,
+                                               'Run assistant api again.'])) from None
+        lines.append('The key is stored in %s, for this server only.' % (folder / api_wire.KEY_FILE))
+    return lines + [TOOL_USED if used else TOOL_NOT_USED] + (
+        [LOOPBACK_NOTE] if api_wire.loopback(address) else []) + [
+        'Assistant: %s' % providers.label({'assistant': entry})]
+
+
+def _costs(config, daily):
+    """What members' prompts cost and show with this machine's assistant: R68, R70 and R71 are Claude Code's own."""
+    if providers.kind(config) == 'claude':
+        return [PAID_CREDITS_WARNING, IDENTITY_WARNING]
+    address = api_wire.provider(config['assistant'])['address']
+    megabytes = -(-daily * api_run.DELEGATED_REQUESTS * api_run.MAX_BODY // 2 ** 20)
+    text, words = (COST_LOCAL, ()) if api_wire.loopback(address) else (COST_HOSTED, (api_wire.shown_host(address),))
+    return [text.format(api_run.DELEGATED_REQUESTS, api_run.OUTPUT_TOKENS) % (*words, daily, megabytes), SEES_PROMPTS]
 
 
 def accept(folder, on, daily=20, confirm=lambda warnings: True):
-    """accept on|off. Turning it on returns the warnings (R68, R70, R71) and needs confirm(warnings) to be true."""
+    """accept on|off. Turning it on returns the warnings of this assistant and needs confirm(warnings) to be true."""
     config = nodes.read_config(folder)
     if not on:
         config['accept'] = dict(config.get('accept') or {}, on=False)
         nodes.write_config(folder, config)
         return ['Delegated prompts: off.']
-    if (config.get('assistant') or {}).get('kind') != 'claude':
-        raise PeerError('Run assistant claude first: delegated prompts are answered by this machine\'s Claude Code.')
+    if not providers.can_answer(config):
+        raise PeerError(NO_ASSISTANT)
     if not isinstance(daily, int) or isinstance(daily, bool) or not 1 <= daily <= 500:
         raise PeerError('--daily is 1 to 500.')
-    warnings = ([] if config.get('share') else [LISTEN_NOTE]) + [PAID_CREDITS_WARNING, IDENTITY_WARNING]
+    warnings = ([] if config.get('share') else [LISTEN_NOTE]) + _costs(config, daily)
     if not confirm(warnings):
         raise PeerError('Not turned on: nothing was changed.')
     config['accept'] = {'on': True, 'daily': daily}
     nodes.write_config(folder, config)
-    lines = list(warnings)
-    if (Path(folder) / nodes.STORE).is_file():
-        with closing(store.open_store(Path(folder) / nodes.STORE)) as db:
-            if store.clear_limited(db):
-                lines.append('The stored usage limit is cleared; a new limit text marks it again.')
-    return lines + ['Delegated prompts: on, at most %d a day; serve reads the switch at each prompt.' % daily]
+    return warnings + _clear_limit(folder) + [
+        'Delegated prompts: on, at most %d a day; serve reads the switch at each prompt.' % daily]
