@@ -266,7 +266,7 @@ def _answers(folder, config):
         about = [line % {'label': providers.label(config), 'host': api_wire.shown_host(provider['address'])}
                  for line in about]
         return {'assistant': kind, 'assistantLabel': providers.label(config), 'about': about, 'apiCommand': ''}
-    kind = 'damaged' if providers.stays_here(config) else providers.kind(config)
+    kind = 'damaged' if providers.damaged(config) else providers.kind(config)
     try:
         command = setup.command(folder, 'assistant', 'api', '--url', 'ADDRESS', '--model', 'MODEL')
     except PeerError:

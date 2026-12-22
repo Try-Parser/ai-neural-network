@@ -175,7 +175,9 @@ start, and the web page never shows folder or client names.
 
 The web page also draws a network map with this machine in the centre. A line is one of this machine's own links: thick
 for a direct exchange in the last 15 minutes, thin for an older one, dashed for a member known only through others. The
-node cannot see links between two other machines, so none is drawn.
+node cannot see links between two other machines, so none is drawn. A machine never heard from has no line: grey when it
+was never tried, offline when the last try failed. Hundreds of machines do not fit a very narrow window; the page then
+says so, and the table lists them.
 
 The chat page (next section) has the same page: **Network and monitoring** in its sidebar opens it in a new tab at
 `/network` on the chat page's own address, so `chat` is the only command to start. `status --web` stays for servers
@@ -207,7 +209,10 @@ answered is shown:
 | 3 | If none answered: "No machine can answer right now. Here is what the network knows" (or "This message is too long to send to another machine. Here is what the network knows."), the `ask_peers` search of your cache, listed as untrusted data; no model runs |
 
 A chat meant for a model on this computer never leaves it: when that server is down, busy or refuses, the send ends
-there with a note, and rows 2 and 3 do not apply.
+there with a note, and rows 2 and 3 do not apply. It does not leave later either: once such a prompt was sent, the chat
+is refused to every other assistant (online, Claude Code or none, so members and the search too) before anything is
+stored or sent; start a new chat. The line under the box says where the next prompt can go. When the assistant was
+changed after that line said the prompt stays here, the prompt is not sent and goes back to the box.
 
 Set up at the terminal or on the Settings page (next section), through the same code:
 
@@ -262,10 +267,11 @@ peernode.py assistant api --url http://127.0.0.1:11434/v1 --model <name> --no-ke
 - The key is asked at the terminal and not shown. It is never a flag, an environment variable or a page field. It is
   kept in `api.key.PRIVATE` in the data folder, readable by your user only, with the server it was typed for, and is
   sent to that server only. `--no-key` is for a server on this computer.
-- Before anything is saved the server answers one short question (at most 256 output tokens), with only the key you
+- Before anything is saved the server answers one short question (at most 1,024 output tokens), with only the key you
   just typed. A refusal shows its HTTP status and error code. For HTTP 400 try `--effort none`: some models take tools
   only that way, and some do not take them on this API at all. When the model did not use the search tool, it is saved
-  and a line says that its answers will not include shared lessons.
+  and a line says that its answers will not include shared lessons; when the check was cut before the model finished, the
+  line says that this is not known.
 - It can search shared lessons and, for your own prompts, see the network's state. It cannot use files, commands, your
   browser or `ask_machine`: the node offers it nothing else and runs nothing else it asks for. Browser steps need Claude
   Code.
@@ -388,7 +394,8 @@ the provider's own servers, at your cost. A server that ignores a closed connect
 after Stop. A small model can write a tool call as plain text: it is shown, never run. A local server may drop the start
 of a long chat when its context is short (Ollama starts with 4096 tokens). There is no proxy support. A change of the
 assistant, its key or `accept` applies from the next run on. A chat you continue after changing the assistant sends its
-earlier messages to the new one: start a new chat.
+earlier messages to the new one, except a chat written for a model on this computer, which only such a model may
+continue.
 
 Delegated prompts with Claude Code: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
 (do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name

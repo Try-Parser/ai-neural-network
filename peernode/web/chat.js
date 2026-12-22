@@ -4,11 +4,14 @@
 
 const KEY_NAME = 'peer-chat-key';
 const $ = (id) => document.getElementById(id);
-const page = {key: '', state: null, session: null, messages: [], controller: null, atLimit: false};
+const page = {key: '', state: null, session: null, local: false, messages: [], controller: null, atLimit: false};
 const narrow = window.matchMedia('(max-width: 899px)');
 const coarse = window.matchMedia('(pointer: coarse)');   // Touch keyboards: Enter adds a line, the arrow sends.
 const MAY_LEAVE = $('where').textContent;
 const STAYS = 'This chat stays on this computer. If the model does not answer, it is not sent to another machine.';
+const WRITTEN_HERE = 'This chat was written for a model on this computer, so it is not sent to the assistant you have now. '
+  + 'Start a new chat.';
+const staysHere = () => Boolean(page.state && page.state.staysHere);
 const here = () => (page.state && page.state.machine) || 'this machine';
 
 const KEY_IN_HASH = /(?:^#|&)k=([A-Za-z0-9_-]{20,100})/;
@@ -50,7 +53,11 @@ async function api(path, body, signal) {
 async function readState() {
   page.state = await (await api('/api/state')).json();
   $('machine').textContent = here();
-  $('where').textContent = page.state.staysHere ? STAYS : MAY_LEAVE;
+  sayWhere();
+}
+
+function sayWhere() {   // Where the next prompt of the open chat can go.
+  $('where').textContent = staysHere() ? STAYS : page.local ? WRITTEN_HERE : MAY_LEAVE;
 }
 
 // While an answer streams, chats cannot be opened, started or deleted; the reason shows where the controls are.
@@ -139,13 +146,16 @@ const retryOf = (text) => (text ? () => { if (!page.controller) send(text); } : 
 
 async function choose(id, push) {
   if (page.controller) return;
+  notice('');
   page.session = id;
+  page.local = false;
   page.messages = [];
   $('chat-title').textContent = 'New chat';
   if (id !== null) {
     const response = await api('/api/sessions/' + id);
     if (response.ok) {
       const data = await response.json();
+      page.local = data.local;
       page.messages = data.messages.map((row) => fromRow(row, here()));
       $('chat-title').textContent = data.title;
     } else {
@@ -153,6 +163,7 @@ async function choose(id, push) {
     }
   }
   if (push) history.pushState({s: page.session}, '', page.session === null ? '/' : '/?s=' + page.session);
+  sayWhere();
   renderMessages();
   await loadSessions();
 }
@@ -204,15 +215,26 @@ async function send(text) {
   page.controller = new AbortController();
   updateSend();
   let frame = 0;
+  let refused = '';
+  const stays = staysHere();   // What the line under the box said when the owner sent it.
   try {
-    const response = await api('/api/send', {session: page.session, text}, page.controller.signal);
+    const response = await api('/api/send', {session: page.session, text, stays}, page.controller.signal);
     if (response.status === 404 && page.session !== null) {   // Deleted in another tab: the next send starts a chat.
       page.session = null;
+      page.local = false;
       history.pushState({s: null}, '', '/');
       $('chat-title').textContent = 'New chat';
       throw new Error('This chat was deleted in another tab. Try again starts a new chat.');
     }
-    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'The send was refused.');
+    if (!response.ok) {
+      const reason = (await response.json().catch(() => ({}))).error || 'The send was refused.';
+      if (response.status === 409) {   // Nothing was stored or sent: the line under the box is read again first.
+        refused = reason;
+        await readState().catch(() => {});
+      }
+      throw new Error(reason);
+    }
+    page.local = page.local || stays;
     const draw = () => {   // The answer as Markdown, at most once a frame however fast the text comes.
       frame = 0;
       renderMarkdown(textBox, answer.text);
@@ -286,6 +308,16 @@ async function send(text) {
     else textBox.replaceChildren();
     page.controller = null;
     updateSend();
+  }
+  if (refused && !$('prompt').value) {   // The text goes back to the box, unless the owner typed the next one there.
+    page.messages.splice(-2);
+    renderMessages();
+    $('prompt').value = text;
+    grow();
+    updateCount();
+    updateSend();
+    notice(refused);   // Read out by itself (role alert).
+    return;
   }
   caption(node, answer, here());
   if (answer.status && answer.status !== 'ok') showState(node, answer, retryOf(text));

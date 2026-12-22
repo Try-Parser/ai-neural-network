@@ -5,6 +5,7 @@ import ssl
 import unittest
 from unittest.mock import MagicMock, patch
 
+import peer_fixture   # noqa: F401  (puts the project on sys.path)
 from peernode import client
 
 

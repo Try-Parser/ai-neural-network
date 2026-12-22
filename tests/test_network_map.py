@@ -71,9 +71,21 @@ class MapScriptTests(unittest.TestCase):
         self.assertIn('return "M" + text(from) + ', self.text)
 
     def test_a_machine_never_heard_from_gets_its_own_mark(self):
-        self.assertIn('const unheard = link === "none" && member.state !== "revoked"', self.text)
+        self.assertIn('const unheard = link === "none" && member.state === "ok"', self.text)   # A failed try is known.
         self.assertIn('"Not heard from yet"', self.text)
         self.assertIn('.net-map-unheard{', (WEB / 'status.css').read_text(encoding='utf-8'))
+
+    def test_a_window_too_narrow_for_the_machines_gets_words_instead(self):
+        self.assertIn('"Too many machines to draw at this width; the table below lists them all."', self.text)
+
+    def test_a_machine_only_ever_tried_is_offline_and_never_heard_from(self):
+        quiet = fixture.Network(self).member('solo')
+        with closing(quiet.open()) as db, store.transaction(db):
+            store.save_cert(db, 'f' * 64, {'name': 'other', 'serial': '1', 'not_before': 'x'}, 'pem', 'key', NOW)
+            store.record_peer(db, 'other', ok=False, now=NOW)
+        member = status.report(quiet.folder, NOW)['members'][0]
+        self.assertEqual((member['state'], member['lastExchange'], member['lastDirect'], member['head'], member['hidden']),
+                         ('offline', None, None, 0, 0))
 
     def test_the_page_serves_the_script(self):
         server = web.Server(fixture.Network(self).member('solo').folder, 0)

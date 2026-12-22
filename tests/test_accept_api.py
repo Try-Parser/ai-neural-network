@@ -48,10 +48,13 @@ class AcceptTests(unittest.TestCase):
                 setup.accept(node.folder, True, daily)
 
     def test_without_a_usable_assistant_both_switches_refuse(self):
-        for entry in ({'kind': 'none'}, {}, 'claude', af.entry('http://192.168.1.5/v1'), af.entry(HOSTED, model='a b')):
+        damaged = 'The stored provider is not valid; run assistant api again in the terminal.'
+        for entry, told in (({'kind': 'none'}, FIRST), ({}, FIRST), ('claude', FIRST),
+                            (af.entry('http://192.168.1.5/v1'), damaged), (af.entry(HOSTED, model='a b'), damaged),
+                            (af.entry(HOSTED, effort='most'), damaged)):
             node = af.light_node(self, assistant=entry)
             with self.subTest(entry=entry):
-                self.assertEqual(run(node, 'accept', 'on'), (2, 'peer: %s\n' % FIRST))
+                self.assertEqual(run(node, 'accept', 'on'), (2, 'peer: %s\n' % told))
                 self.assertEqual(run(node, 'browser', 'on'), (2, 'peer: %s\n' % browser.NEED_CLAUDE))
                 self.assertEqual(run(node, 'accept', 'off')[0], 0)
         self.assertEqual(settings_page.plain(FIRST), 'Choose an assistant above and press Save assistant.')

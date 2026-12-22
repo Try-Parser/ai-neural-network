@@ -8,7 +8,7 @@ from . import api_run, api_wire, assistant
 from .crypto import PeerError
 
 QUESTION = 'Use ask_peers to search the shared lessons for the word testing, then answer in one short sentence.'
-TOKENS = 256
+TOKENS = 1024   # A model that thinks first needs room before it calls the tool.
 ERROR_WORD = re.compile(r'[a-z0-9_]{1,60}')
 PIECE = 8
 EFFORT_HINT = ' Some models need --effort none, others do not take tools on this API.'
@@ -19,7 +19,8 @@ NOTHING_SAVED = ' Nothing was saved.'
 
 
 def uses_search(provider, key):
-    """Whether the model called the search tool in the check; PeerError when the server did not answer it properly."""
+    """Whether the model called the search tool in the check (None: it was cut before that could be seen); PeerError when
+    the server did not answer it properly."""
     return _Check(None, provider, QUESTION).ask(key)
 
 
@@ -28,10 +29,10 @@ class _Check(api_run.ApiRun):
     words = None   # What a refused request said: code and type, only when they are plain identifiers.
 
     def ask(self, key):
-        """Whether the model called the search tool; PeerError with fixed text when the server did not answer well."""
+        """As uses_search; the text of its PeerError is fixed."""
         self.end, self.key = self.clock() + self.deadline, key
         try:
-            _, _, calls = self._turn(self._body([{'role': 'system', 'content': assistant.SYSTEM_PROMPT},
+            _, reason, calls = self._turn(self._body([{'role': 'system', 'content': assistant.SYSTEM_PROMPT},
                                                  {'role': 'user', 'content': self.prompt}]), key)
         except api_wire.Refused as refused:
             if self.words is None:
@@ -43,7 +44,8 @@ class _Check(api_run.ApiRun):
         except Exception:   # Its text may hold what the server or http.client wrote.
             text = SHAPE
         else:
-            return any(call['function'].get('name') == 'ask_peers' for call in calls)
+            used = any(call['function'].get('name') == 'ask_peers' for call in calls)
+            return None if reason == 'length' and not used else used
         raise PeerError(text + NOTHING_SAVED)
 
     def _body(self, messages):

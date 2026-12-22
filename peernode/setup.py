@@ -46,6 +46,7 @@ LOOPBACK_NOTE = ('This address is on this computer, but the server may pass a cl
                  'raise it, or long chats lose their beginning.')
 TOOL_USED = 'The model used the search tool in the check.'
 TOOL_NOT_USED = 'This model did not use the search tool in the check; answers will not include shared lessons.'
+TOOL_NOT_KNOWN = 'The check ended before the model finished, so it is not known whether it uses the search tool.'
 LISTEN_NOTE = 'Note: only a listening machine (share) can receive prompts; this one connects outward only.'
 OVERRIDE_WARNING = 'Warning: the network key will sit on a machine that may listen; keep it offline if you can.'
 PRIVATE_KEY_REFUSED = ('Refused: that box holds a private key. A private key never leaves its machine; paste only '
@@ -440,7 +441,7 @@ def _set_api(folder, url, model, effort, ask_key, tell):
                 lines.append(KEY_COPY)
             raise PeerError('\n'.join(lines + ['Run assistant api again.'])) from None
         lines.append('The key is stored in %s, for this server only.' % (folder / api_wire.KEY_FILE))
-    return lines + [TOOL_USED if used else TOOL_NOT_USED] + (
+    return lines + [{True: TOOL_USED, False: TOOL_NOT_USED, None: TOOL_NOT_KNOWN}[used]] + (
         [LOOPBACK_NOTE] if api_wire.loopback(address) else []) + [
         'Assistant: %s' % providers.label({'assistant': entry})]
 
@@ -463,7 +464,7 @@ def accept(folder, on, daily=20, confirm=lambda warnings: True):
         nodes.write_config(folder, config)
         return ['Delegated prompts: off.']
     if not providers.can_answer(config):
-        raise PeerError(NO_ASSISTANT)
+        raise PeerError(providers.DAMAGED if providers.damaged(config) else NO_ASSISTANT)
     if not isinstance(daily, int) or isinstance(daily, bool) or not 1 <= daily <= 500:
         raise PeerError('--daily is 1 to 500.')
     warnings = ([] if config.get('share') else [LISTEN_NOTE]) + _costs(config, daily)
