@@ -137,7 +137,9 @@ class LimitTests(bf.BrowserCase):
         self.plan([fc.init_event(), fc.assistant_text('z' * 300000), fc.text('never'), fc.result('never')])
         with patch.object(assistant, 'MAX_OBSERVED_LINE', 200000):   # 16 MiB in use; smaller here to stay fast.
             items = self.send()
-        self.assertEqual(notes(items), [approval.UNAPPROVED])
+        self.assertEqual(notes(items), [approval.UNCHECKED])
+        self.assertEqual(approval.UNCHECKED, 'The run sent a line that could not be checked, so it was stopped and '
+                                             'browser control was switched off.')
         self.assertEqual(items[-1], {'t': 'done', 'status': 'failed'})
         self.assertIs(nodes.read_config(self.alice.folder)['browser'], False)
         self.assertNotIn('never', ''.join(item.get('d', '') for item in items if item['t'] == 'text'))

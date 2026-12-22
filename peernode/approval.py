@@ -34,6 +34,7 @@ NO_ANSWER = 'The owner did not answer; the step did not run.'
 NOT_ANSWERED = 'You did not answer a browser step for 10 minutes, so the run was stopped.'
 NO_RUN = 'No chat page run is waiting for approvals; the step did not run.'
 UNAPPROVED = 'A browser step ran without your approval (one of your hooks or settings approved it).'
+UNCHECKED = 'The run sent a line that could not be checked, so it was stopped and browser control was switched off.'
 BYPASS = ('Claude Code started in bypass permissions mode, so browser steps could not wait for you; the run was '
           'stopped before its first turn.')
 TOO_MANY = 'You refused 3 browser steps, so the run was stopped.'
@@ -100,11 +101,11 @@ class Broker:
         return self.reason is None
 
     def overlong(self):
-        """A stdout line too long for the backstop to read: it cannot see the step, so the run stops and the browser
-        switch goes off."""
+        """A stdout line the backstop cannot read (too long, or not JSON): it cannot see the step, so the run stops
+        and the browser switch goes off."""
         if self.switch_off is not None:
             self.switch_off(self.folder)
-        self.halt(UNAPPROVED)
+        self.halt(UNCHECKED)
 
     def waited(self):
         """Seconds a card has waited for the owner in this run, the one waiting now included."""
