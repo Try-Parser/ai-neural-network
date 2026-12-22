@@ -123,7 +123,7 @@ class TableTests(unittest.TestCase):
         card = steps.check(P + 'navigate', SHOWN['navigate'], PORTS)[1]
         self.assertEqual(card['title'], 'Open example.com /a?b=1')
         self.assertEqual(card['lines'][:2], [['Open', 'example.com'], ['Path', '/a?b=1']])
-        self.assertEqual(steps.check(P + 'navigate', {'url': 'https://bücher.example/'}, PORTS)[1]['lines'][0],
+        self.assertEqual(steps.check(P + 'navigate', {'url': 'https://xn--bcher-kva.example/'}, PORTS)[1]['lines'][0],
                          ['Open', 'xn--bcher-kva.example'])
         self.assertEqual(steps.check(P + 'navigate', {'url': 'https://a.test', 'tabId': 7}, PORTS, {7: 'b.test'})[1][
             'tab'], 'tab 7, last seen at b.test, may have changed')
@@ -137,8 +137,7 @@ class TableTests(unittest.TestCase):
 
     def test_a_url_to_a_node_port_on_any_loopback_form_is_refused(self):
         for host in ('127.0.0.1', '127.1', '0x7f000001', '2130706433', '0177.0.0.1', 'localhost', 'localhost.',
-                     'LOCALHOST', 'a.localhost', '[::1]', '[::ffff:127.0.0.1]', '0.0.0.0', '127.0.0.1.',
-                     '127%2e0.0.1', '１２７.０.０.１'):
+                     'LOCALHOST', 'a.localhost', '[::1]', '[::ffff:127.0.0.1]', '0.0.0.0', '127.0.0.1.'):
             for port in sorted(PORTS):
                 refusal, card = steps.check(P + 'navigate', {'url': 'http://%s:%d/api/approve' % (host, port)}, PORTS)
                 self.assertEqual((refusal, card), (steps.OWN_PORT, None), (host, port))
@@ -147,6 +146,9 @@ class TableTests(unittest.TestCase):
                          steps.OWN_PORT)
         self.assertIsNone(steps.check(P + 'navigate', {'url': 'http://example.com:%d/' % CHAT_PORT}, PORTS)[0])
         self.assertEqual(steps.check(P + 'navigate', {'url': 'http://[::1'}, PORTS)[0], steps.BAD_URL)
+        for host in ('127%2e0.0.1', '１２７.０.０.１'):   # Percent and non-ASCII hosts are refused before parsing.
+            self.assertEqual(steps.check(P + 'navigate', {'url': 'http://%s:%d/' % (host, CHAT_PORT)}, PORTS)[0],
+                             steps.BAD_URL)
 
     def test_urls_chrome_reads_differently_are_refused_before_parsing(self):
         for url in ('https://evil.example\\@bank.com/', 'evil.example\\@bank.com/',
@@ -162,18 +164,37 @@ class TableTests(unittest.TestCase):
     def test_the_host_shown_is_the_host_chrome_opens(self):
         # Expected hosts came from WHATWG URL (Node 22 `new URL(u).host` in node:22-bookworm-slim), not this code.
         for url, host in (
-                ('https://example.com/a?b=1', 'example.com'), ('https://bücher.example/', 'xn--bcher-kva.example'),
+                ('https://example.com/a?b=1', 'example.com'),
                 ('https://a.test', 'a.test'), ('https://example.com/@user', 'example.com'),
-                ('https://EXAMPLE.com/', 'example.com'), ('http://bank.com%2eevil.com/', 'bank.com.evil.com'),
+                ('https://EXAMPLE.com/', 'example.com'),
                 ('http://example.com:41234/', 'example.com:41234'), ('http://127.0.0.1:9/', '127.0.0.1:9'),
                 ('http://127.1:9/', '127.0.0.1:9'), ('http://0x7f000001:9/', '127.0.0.1:9'),
                 ('http://2130706433:9/', '127.0.0.1:9'), ('http://0177.0.0.1:9/', '127.0.0.1:9'),
                 ('http://localhost:9/', 'localhost:9'), ('http://localhost.:9/', 'localhost.:9'),
                 ('http://LOCALHOST:9/', 'localhost:9'), ('http://a.localhost:9/', 'a.localhost:9'),
                 ('http://[::1]:9/', '[::1]:9'), ('http://[::ffff:127.0.0.1]:9/', '[::ffff:7f00:1]:9'),
-                ('http://0.0.0.0:9/', '0.0.0.0:9'), ('http://127.0.0.1.:9/', '127.0.0.1:9'),
-                ('http://127%2e0.0.1:9/', '127.0.0.1:9'), ('http://１２７.０.０.１:9/', '127.0.0.1:9')):
+                ('http://0.0.0.0:9/', '0.0.0.0:9'), ('http://127.0.0.1.:9/', '127.0.0.1:9')):
             self.assertEqual(steps.check(P + 'navigate', {'url': url}, PORTS)[1]['lines'][0], ['Open', host], url)
+        for url in ('https://bücher.example/', 'http://bank.com%2eevil.com/', 'http://127%2e0.0.1:9/',
+                    'http://１２７.０.０.１:9/'):
+            self.assertEqual(steps.check(P + 'navigate', {'url': url}, PORTS), (steps.BAD_URL, None), url)
+
+    def test_the_host_comes_from_the_address_the_extension_opens(self):
+        # The extension opens new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u); expected hosts came from Node 22.
+        for url in ('https:///good.com@evil.com/', 'good.com:443@evil.com/?x=://', 'http:///127.0.0.1:8788/',
+                    'http:///localhost:8788/', 'http://127\u30020\u30020\u30021:8788/', 'http://a\u3002localhost:8788/',
+                    'https://\u13a0.com/', 'https:// example.com/', 'https://exa mple.com/', ' example.com/',
+                    'https://example.com /', 'http://', 'https://?x', 'https:///'):
+            self.assertEqual(steps.check(P + 'navigate', {'url': url}, PORTS), (steps.BAD_URL, None), ascii(url))
+        self.assertIn('xn--', steps.BAD_URL)
+        for url, host, path in (('ftp://a.com/', 'ftp', '//a.com/'), ('data://good.com/,x', 'data', '//good.com/,x'),
+                                ('example.com', 'example.com', '/'), ('https://a.test/path@x', 'a.test', '/path@x'),
+                                ('https://xn--bcher-kva.example/', 'xn--bcher-kva.example', '/'),
+                                ('https://a.test/caf\u00e9', 'a.test', '/caf\u00e9'),
+                                ('HTTPS://Example.com/', 'example.com', '/')):
+            lines = steps.check(P + 'navigate', {'url': url}, PORTS)[1]['lines']
+            self.assertEqual(lines[:2], [['Open', host], ['Path', path]], ascii(url))
+        self.assertEqual(steps.check(P + 'navigate', {'url': 'localhost:%d' % CHAT_PORT}, PORTS)[0], steps.OWN_PORT)
 
     def test_no_tool_row_and_the_scheme_only_when_not_https(self):
         secure = steps.check(P + 'navigate', {'url': 'https://example.com/'}, PORTS)[1]['lines']

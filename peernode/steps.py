@@ -3,9 +3,9 @@
 check(tool_name, tool_input, ports, last_seen) returns (refusal, None) or (None, card). A card is the step in plain
 words, built only from the tool input (which the model writes, R81); the page shows the exact input under it. Every
 Claude in Chrome tool of Claude Code 2.1.281 is in the table, read-only ones included; a tool outside it, a batch, a
-URL to one of this node's own ports on a loopback host, a URL Chrome's WHATWG parser reads differently from urllib
-(a backslash, tab, CR or LF, a user part before the host, an IDNA deviation character in the host), an input over
-64 KiB, an acting field over 4,000 characters and text with hidden characters are refused, never shown.
+URL to one of this node's own ports on a loopback host, a URL Chrome's WHATWG parser could read differently from
+urllib (a backslash, tab, CR or LF; a host part that is empty, holds a user part, a percent sign, a space or a non-ASCII
+character), an input over 64 KiB, an acting field over 4,000 characters and text with hidden characters are refused, never shown.
 """
 import ipaddress
 import json
@@ -35,10 +35,10 @@ READS = {'get_page_text': 'the page text', 'read_page': 'the page structure', 'f
          'tabs_context_mcp': 'the list of tabs in its group', 'list_connected_browsers': 'the connected browsers',
          'shortcuts_list': 'the list of shortcuts'}
 OWN_PORT = 'This step reaches this node\'s own page on this computer; the node never approves that.'
-BAD_URL = 'Not an address the node can show; the owner was not asked.'
+BAD_URL = ('Not an address the node can show; give an international name in its xn-- form. The owner was not '
+           'asked.')
 DEFAULT_PORT = {'http': 80, 'ws': 80, 'https': 443, 'wss': 443}
 SPLIT_MARKS = ('\\', '\t', '\r', '\n')   # Chrome reads a backslash as / and drops tab, CR, LF.
-DEVIATIONS = ('\u00df', '\u03c2', '\u200c', '\u200d')   # Chrome keeps them in punycode; Python's idna maps them.
 NOT_SECURE = 'Not a secure connection'
 
 
@@ -122,15 +122,16 @@ def _display_host(host):
 
 def _url_card(verb, url, ports):
     """(refusal, lines) for an address: host apart from the path, in punycode; an own-port loopback URL refused, and so
-    is a URL the two parsers read differently (denied before parsing)."""
+    is a URL the two parsers could read differently (denied before parsing). The address is first completed the way
+    the extension completes it: https:// is added unless it starts with http:// or https://."""
     if url in ('back', 'forward'):
         return None, [['Go', url]]
     if any(mark in url for mark in SPLIT_MARKS):
         return BAD_URL, None
-    target = url if '://' in url or url.split(':', 1)[0].lower() in ('javascript', 'data', 'about', 'file', 'chrome') \
-        else 'https://' + url
-    authority = re.split(r'[/?#]', target.split('://', 1)[1] if '://' in target else '', maxsplit=1)[0]
-    if '@' in authority or any(mark in unquote(authority) for mark in DEVIATIONS):
+    target = url if re.match(r'https?://', url, re.I) else 'https://' + url
+    authority = re.split(r'[/?#]', target.split('://', 1)[1], maxsplit=1)[0]
+    if not authority or '@' in authority or '%' in authority or not authority.isascii() \
+            or any(char <= ' ' or char == '\x7f' for char in authority):
         return BAD_URL, None
     try:
         parts = urlsplit(target)
@@ -138,7 +139,7 @@ def _url_card(verb, url, ports):
     except ValueError:
         return BAD_URL, None
     if not host:
-        return None, [[verb, target]]
+        return BAD_URL, None
     port = port if port is not None else DEFAULT_PORT.get(parts.scheme.lower())
     if loopback(host) and port in ports:
         return OWN_PORT, None
