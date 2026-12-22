@@ -4,6 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Peer network status</title>
   <link rel="stylesheet" href="status.css">
+  <script src="network-map.js" defer></script>
   <script src="status.js" defer></script>
 </head>
 <body>
@@ -21,7 +22,7 @@
     </header>
 
     <section class="net-machine" aria-labelledby="net-machine-title">
-      <h2 id="net-machine-title" class="net-label">This machine</h2>
+      <h2 id="net-machine-title" class="net-label" tabindex="-1">This machine</h2>
       <div class="net-machine-row">
         <p id="net-machine-name" class="net-machine-name">—</p>
         <ul id="net-machine-tags" class="net-tags" aria-label="Machine state"></ul>
@@ -38,6 +39,17 @@
         <p class="net-kpi-note" id="net-kpi-waiting-note"></p></div>
       <div class="net-kpi"><p class="net-label">Refused, last hour</p><p class="net-kpi-value" id="net-kpi-refused">—</p>
         <p class="net-kpi-note" id="net-kpi-refused-note"></p></div>
+    </section>
+
+    <section id="net-map-card" class="net-card" aria-labelledby="net-map-title" hidden>
+      <div class="net-card-head">
+        <h2 id="net-map-title">Network map</h2>
+        <p id="net-map-summary" class="net-hint"></p>
+      </div>
+      <div class="net-map-frame"><svg id="net-map" class="net-map" role="listbox" aria-label="Network map"></svg></div>
+      <p id="net-map-detail" class="net-map-detail"></p>
+      <p class="net-hint">Lines show only this machine's own links. It cannot see which other machines talk to each other, so no line is drawn between them.</p>
+      <ul id="net-map-legend" class="net-map-legend" aria-label="What the marks mean"></ul>
     </section>
 
     <section class="net-card" aria-labelledby="net-members-title">

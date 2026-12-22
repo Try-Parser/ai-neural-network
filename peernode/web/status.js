@@ -60,6 +60,7 @@
     body.replaceChildren();
     for (const member of list) {
       const row = document.createElement("tr");
+      row.tabIndex = -1;   // The map moves the focus here.
       const name = cell(row, "Member", "net-member");
       name.append(element("span", "net-name", member.name), element("span", "net-secondary",
         "fp " + short(member.fingerprint, 12) + " · serial " + short(member.serial, 10) +
@@ -87,6 +88,11 @@
     $("net-member-count").textContent = String(list.length);
     $("net-members-empty").hidden = list.length > 0;
     $("net-members").hidden = list.length === 0;
+  }
+
+  function show(target) {
+    target.scrollIntoView({ block: "center" });
+    target.focus({ preventScroll: true });
   }
 
   function machine(report) {
@@ -201,6 +207,8 @@
     machine(report);
     kpis(report);
     members(report.members);
+    window.PeerNetworkMap.render(report, { ago, states: STATES, openSelf: () => show($("net-machine-title")),
+      openRow: (index) => show($("net-members").tBodies[0].rows[index]) });
     hourly(report);
     listener(report);
     revoked(report.revoked);
