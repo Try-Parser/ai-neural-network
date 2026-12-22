@@ -114,6 +114,11 @@ class AssistantSettingsTests(unittest.TestCase):
             self.assertIn(words, script)
         self.assertEqual(script.count('confirm: true'), 1)   # Sent only by saveAsked, after the owner's yes.
 
+    def test_the_sidebar_says_where_chats_are_saved_not_where_they_go(self):
+        html = (fixture.ROOT / 'peernode' / 'web' / 'chat.html').read_text(encoding='utf-8')
+        self.assertIn('Chats are saved on this computer (', html)
+        self.assertNotIn('Chats stay', html)
+
 
 if __name__ == '__main__':
     unittest.main()
