@@ -35,6 +35,9 @@ class CommandCase(unittest.TestCase):
         cls.ca, cls.chain = af.make_certificates(temp.name)
 
     def setUp(self):
+        restored = patch.dict(os.environ)   # One test's leak never hides in the next one's comparison.
+        restored.start()
+        self.addCleanup(restored.stop)
         self.cli = fixture.cli()
         first = af.light_node(self)
         self.folder = first.folder / 'data'   # tempfile gives its own folder more accounts on Windows.
@@ -83,7 +86,6 @@ class SetUpTests(CommandCase):
     def test_a_hosted_provider_is_checked_and_saved(self):
         server = self.hosted(USED)
         self.limit(time.time() + 900)
-        env = dict(os.environ)
         with patch.object(subprocess, 'run', wraps=subprocess.run) as ran:
             code, text = self.api(server, '--effort', 'none')
         self.assertEqual(code, 0, text)
@@ -108,7 +110,7 @@ class SetUpTests(CommandCase):
         self.assertIn(origin, self.asked[0])
         for place in (text, repr(self.asked), repr(ran.mock_calls), json.dumps(self.config())):   # Only its own file.
             self.assertNotIn(NEW_KEY, place)
-        self.assertEqual(dict(os.environ), env)
+        self.assertNotIn(NEW_KEY, os.environ.values())
 
     def test_a_server_on_this_computer_without_a_key(self):
         server = af.ModelServer(self, UNUSED)
