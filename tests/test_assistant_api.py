@@ -105,7 +105,7 @@ class SetUpTests(CommandCase):
         self.assertEqual(set(body), {'model', 'messages', 'tools', 'stream', 'max_completion_tokens',
                                      'reasoning_effort'})
         self.assertEqual((body['max_completion_tokens'], [tool['function']['name'] for tool in body['tools']]),
-                         (256, ['ask_peers']))
+                         (1024, ['ask_peers']))
         self.assertIn('Assistant: test-model at %s' % af.HOST, text)
         self.assertIn(setup.TOOL_USED, text)
         self.assertNotIn(setup.LOOPBACK_NOTE, text)
@@ -132,6 +132,19 @@ class SetUpTests(CommandCase):
         run = api_run.ApiRun(node, api_wire.provider(node.config['assistant']), 'q', own=True)
         self.assertEqual(''.join(run.events()), 'Hi.')
         self.assertNotIn('authorization', server.requests[1][1])
+
+    def test_a_check_cut_before_the_model_finished_says_so(self):
+        cut = af.delta(finish='length')
+        for play, line in ((af.reply(body=af.stream(cut)), setup.TOOL_NOT_KNOWN),
+                           (af.reply(body=af.stream(af.delta('I think'), cut)), setup.TOOL_NOT_KNOWN),
+                           (af.reply(body=af.stream(af.search(), cut)), setup.TOOL_USED)):   # It did call it.
+            with self.subTest(line=line):
+                code, text = self.api(af.ModelServer(self, play), '--no-key')
+                self.assertEqual(code, 0, text)
+                self.assertEqual([said for said in (setup.TOOL_USED, setup.TOOL_NOT_USED, setup.TOOL_NOT_KNOWN)
+                                  if said in text], [line])
+        self.assertEqual(setup.TOOL_NOT_KNOWN, 'The check ended before the model finished, so it is not known whether it '
+                                               'uses the search tool.')
 
     def test_the_check_sends_only_the_key_just_typed(self):
         server = self.hosted(USED)

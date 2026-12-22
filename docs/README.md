@@ -262,10 +262,11 @@ peernode.py assistant api --url http://127.0.0.1:11434/v1 --model <name> --no-ke
 - The key is asked at the terminal and not shown. It is never a flag, an environment variable or a page field. It is
   kept in `api.key.PRIVATE` in the data folder, readable by your user only, with the server it was typed for, and is
   sent to that server only. `--no-key` is for a server on this computer.
-- Before anything is saved the server answers one short question (at most 256 output tokens), with only the key you
+- Before anything is saved the server answers one short question (at most 1,024 output tokens), with only the key you
   just typed. A refusal shows its HTTP status and error code. For HTTP 400 try `--effort none`: some models take tools
   only that way, and some do not take them on this API at all. When the model did not use the search tool, it is saved
-  and a line says that its answers will not include shared lessons.
+  and a line says that its answers will not include shared lessons; when the check was cut before the model finished, the
+  line says that this is not known.
 - It can search shared lessons and, for your own prompts, see the network's state. It cannot use files, commands, your
   browser or `ask_machine`: the node offers it nothing else and runs nothing else it asks for. Browser steps need Claude
   Code.
