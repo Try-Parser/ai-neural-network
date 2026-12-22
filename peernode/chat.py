@@ -23,7 +23,8 @@ from .crypto import PeerError
 from .identity import NotInitialized
 from .node import Node, read_config
 from .screen import Screen
-from .chat_store import CHAT_STORE, Full, MAX_SESSION_ID, Sessions, immediate, session_id  # noqa: F401
+from .chat_store import (CHAT_STORE, MAX_SESSION_ID, Refused, Sessions, WRITTEN_HERE, immediate,  # noqa: F401
+                         session_id)
 
 KEY_HEADER = 'X-Peer-Chat-Key'
 MAX_BODY, MAX_PROMPT, MAX_ANSWER, MAX_CONTEXT = 64 * 1024, 8000, 64 * 1024, 24000
@@ -37,8 +38,7 @@ FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js',
          '/chat.css': ('chat.css', 'text/css; charset=utf-8')}
 CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
 BUSY_HERE = 'This computer is busy with another prompt; try again when it ends.'
-CHANGED = ('The assistant was changed while this prompt waited. Start a new chat: this one\'s earlier messages '
-           'would go to the new assistant.')
+CHANGED = 'The assistant was changed while this prompt waited. ' + WRITTEN_HERE
 
 
 def whole(text):
@@ -223,10 +223,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, {'sessions': sessions.listing(db)})
             number = session_id(path[len('/api/sessions/'):]) if path.startswith('/api/sessions/') else None
             if number is not None and sessions.exists(db, number):
-                row = db.execute('SELECT id, title FROM sessions WHERE id=?', (number,)).fetchone()
+                row = db.execute('SELECT id, title, local FROM sessions WHERE id=?', (number,)).fetchone()
                 machine = Node(self.server.folder).name or 'this machine'
                 messages = [dict(item, label=label(item, machine)) for item in sessions.messages(db, number)]
-                return self.json(200, {'id': row['id'], 'title': row['title'], 'messages': messages})
+                return self.json(200, {'id': row['id'], 'title': row['title'], 'local': bool(row['local']),
+                                       'messages': messages})
         self.answer(404, b'Not found')
 
     def do_POST(self):
@@ -295,8 +296,10 @@ class Handler(BaseHTTPRequestHandler):
         if 'target' in body:   # An older page: the machine that answers is picked here, never named by the page.
             return self.json(400, {'error': 'The machine that answers is picked for you; reload the page.'})
         if (session is not None and (not isinstance(session, int) or isinstance(session, bool))) or set(body) - {
-                'session', 'text'} or not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT:
+                'session', 'text', 'stays'} or not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT:
             return self.json(400, {'error': 'A prompt is 1 to 8,000 characters.'})
+        if not isinstance(body.get('stays', False), bool):   # What the line under the box said of this prompt.
+            return self.json(400, {'error': 'stays is true or false.'})
         text = whole(text)
         try:
             member, sessions = Node(self.server.folder), self.server.sessions
@@ -304,13 +307,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(400, {'error': INIT_FIRST if isinstance(error, NotInitialized) else str(error)})
         if session is not None and session_id(session) is None:
             return self.answer(404, b'Not found')
+        keep = providers.stays_here(member.config)   # A model on this computer: the chat goes nowhere else, ever.
         try:
             with closing(sessions.connect()) as db:
                 if session is not None and not sessions.exists(db, session):
                     return self.answer(404, b'Not found')
                 earlier = sessions.messages(db, session) if session is not None else []
-                session = sessions.start_send(db, session, text, 'auto')
-        except Full as error:
+                session = sessions.start_send(db, session, text, 'auto', keep, body.get('stays', False))
+        except Refused as error:
             return self.json(409, {'error': str(error)})
         except sqlite3.Error:
             return self.json(503, {'error': 'The chat store is busy or unreadable; try again in a moment.'})
@@ -361,7 +365,6 @@ class Handler(BaseHTTPRequestHandler):
         try:
             emit({'t': 'session', 'id': session})
             done, exchanged, wired = False, False, wire_size(context([], text, '')) <= MAX_WIRE
-            keep = providers.stays_here(member.config)   # A model on this computer: the chat goes nowhere else.
             if keep or pick.local_ready(member):
                 status, until = self.local(member, context(earlier, text, machine), attempt('local'), stopped,
                                            lambda name: emit({'t': 'asked', 'name': name}), emit, keep)

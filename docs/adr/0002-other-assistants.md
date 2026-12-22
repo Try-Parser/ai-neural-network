@@ -18,7 +18,8 @@ machine run a command or read a file. A command-line assistant can only promise 
   the model invents reaches nothing.
 - The server and the key are chosen in the terminal only. The key is typed at a prompt, kept in its own owner-only file
   with the origin it was typed for, and sent to that origin only, over verified TLS or to this computer.
-- A chat meant for a model on this computer never goes to a member or the search when that model fails.
+- A chat meant for a model on this computer never goes to a member or the search when that model fails, and never to
+  another assistant chosen later: the chat is marked in the store and its next prompt is refused.
 - `accept` is a consent to one assistant and its cost: another kind, address or model turns it off.
 - States (limited, busy, off) are read from the HTTP status, headers and error object, never from answer text.
 

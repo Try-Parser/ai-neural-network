@@ -202,7 +202,10 @@ answered is shown:
 | 3 | If none answered: "No machine can answer right now. Here is what the network knows" (or "This message is too long to send to another machine. Here is what the network knows."), the `ask_peers` search of your cache, listed as untrusted data; no model runs |
 
 A chat meant for a model on this computer never leaves it: when that server is down, busy or refuses, the send ends
-there with a note, and rows 2 and 3 do not apply.
+there with a note, and rows 2 and 3 do not apply. It does not leave later either: once such a prompt was sent, the chat
+is refused to every other assistant (online, Claude Code or none, so members and the search too) before anything is
+stored or sent; start a new chat. The line under the box says where the next prompt can go. When the assistant was
+changed after that line said the prompt stays here, the prompt is not sent and goes back to the box.
 
 Set up at the terminal or on the Settings page (next section), through the same code:
 
@@ -383,7 +386,8 @@ the provider's own servers, at your cost. A server that ignores a closed connect
 after Stop. A small model can write a tool call as plain text: it is shown, never run. A local server may drop the start
 of a long chat when its context is short (Ollama starts with 4096 tokens). There is no proxy support. A change of the
 assistant, its key or `accept` applies from the next run on. A chat you continue after changing the assistant sends its
-earlier messages to the new one: start a new chat.
+earlier messages to the new one, except a chat written for a model on this computer, which only such a model may
+continue.
 
 Delegated prompts with Claude Code: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
 (do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name
