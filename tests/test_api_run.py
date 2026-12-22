@@ -269,6 +269,19 @@ class EndTests(RunCase):
             with self.subTest(body=body[-60:]):
                 self.assertEqual(self.play(af.reply(body=body))[0].status, status)
 
+    def test_a_finished_answer_does_not_wait_for_an_open_connection(self):
+        """After a finish_reason the end of the stream is awaited for a short time only, also while bytes drip in."""
+        body = af.HEAD + af.stream(af.delta('A'), af.delta(finish='stop'), done=False)
+        drip = [item for _ in range(200) for item in (b': x', 0.05)]   # Never a whole line.
+        with patch.object(api_run, 'END_WAIT', 1.0):
+            for rest in ([af.Hold], drip):
+                started = time.monotonic()
+                run, text, server = self.play([body, *rest], deadline=8.0)
+                self.assertEqual((run.status, text), ('ok', 'A'))
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertTrue(server.closed.wait(3))
+        self.assertEqual(api_run.END_WAIT, 5.0)
+
     def test_a_chunked_answer_cut_short_fails(self):
         body = af.stream(af.delta('A'), done=False)
         head = b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
