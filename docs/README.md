@@ -378,7 +378,8 @@ computer can listen there and read what is sent, the key included when you typed
 the provider's own servers, at your cost. A server that ignores a closed connection may go on generating, and billing,
 after Stop. A small model can write a tool call as plain text: it is shown, never run. A local server may drop the start
 of a long chat when its context is short (Ollama starts with 4096 tokens). There is no proxy support. A change of the
-assistant, its key or `accept` applies from the next run on.
+assistant, its key or `accept` applies from the next run on. A chat you continue after changing the assistant sends its
+earlier messages to the new one: start a new chat.
 
 Delegated prompts with Claude Code: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
 (do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name
