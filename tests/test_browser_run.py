@@ -240,6 +240,9 @@ class RouteTests(bf.BrowserCase):
                 self.assertEqual(self.post(path, body, headers=headers)[0], status)
                 self.assertTrue(lane.acquire(blocking=False), path)   # Free while its handler still finishes.
                 lane.release()
+
+
+class SwitchOffTests(bf.BrowserCase):
     browser_on = False
 
     def test_off_names_no_chrome_and_offers_no_approval(self):
