@@ -316,15 +316,7 @@ class WriteTests(CommandCase):
         before = self.files()
         with patch.object(assistant, 'pin', side_effect=assistant.AssistantError('no CLI')):
             self.assertEqual(self.run_cli('claude'), (2, 'peer: no CLI\n'))
-        shown = []
-        for kind in ('claude', 'none'):
-            with self.assertRaises(PeerError), patch.object(assistant, 'pin', return_value=dict(PINNED)):
-                setup.set_assistant(self.folder, kind, confirm=lambda warnings: shown.append(warnings))
         self.assertEqual(self.files(), before)
-        self.assertEqual(shown, [['The stored key for old.example.test will be deleted. To use this provider again you '
-                                  'type it again in the terminal.']] * 2)
-        api_wire.delete_key(self.folder)   # Nothing to lose: nothing to ask.
-        self.assertTrue(setup.set_assistant(self.folder, 'none', confirm=lambda warnings: False))
 
     def test_a_key_that_cannot_be_kept_private_is_gone_and_the_change_is_told(self):
         server = self.hosted(*[USED] * 4)

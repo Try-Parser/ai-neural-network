@@ -36,7 +36,6 @@ NO_ASSISTANT = 'Choose an assistant first: assistant claude or assistant api.'
 KEY_NEEDED = '--no-key is only for a server on this computer; any other provider needs a key.'
 BAD_MODEL = 'The model name is 1 to 128 of letters, digits and . _ : / @ + -; --effort is none, low, medium or high.'
 KEY_DELETED = 'The key stored before is deleted.'
-KEY_GOES = 'The stored key for %s will be deleted. To use this provider again you type it again in the terminal.'
 ACCEPT_ENDED = ('Prompts from members were turned off: they were allowed for another assistant and its cost. Turn them on '
                 'again if you still want them.')
 LOOPBACK_NOTE = ('This address is on this computer, but the server may pass a cloud model on to its maker (Ollama: '
@@ -389,10 +388,9 @@ def _switch(folder, entry):
     return lines
 
 
-def set_assistant(folder, kind, url=None, model=None, effort=None, ask_key=None, tell=lambda line: None,
-                  confirm=lambda warnings: True):
+def set_assistant(folder, kind, url=None, model=None, effort=None, ask_key=None, tell=lambda line: None):
     """assistant claude|none|api. api takes an address, a model and ask_key(origin), which returns the typed key (None:
-    the server takes no key); tell shows a line at once. claude and none delete a stored key after confirm(warnings)."""
+    the server takes no key); tell shows a line at once. claude and none delete a stored key; the page asks first."""
     if kind == 'api':
         return _set_api(Path(folder), url, model, effort, ask_key, tell)
     if kind not in ('claude', 'none'):
@@ -401,10 +399,6 @@ def set_assistant(folder, kind, url=None, model=None, effort=None, ask_key=None,
         entry = assistant.pin() if kind == 'claude' else {'kind': 'none'}
     except assistant.AssistantError as error:
         raise PeerError(str(error)) from None
-    if (Path(folder) / api_wire.KEY_FILE).exists():
-        old = api_wire.provider(nodes.read_config(folder).get('assistant'))
-        if not confirm([KEY_GOES % (api_wire.shown_host(old['address']) if old else 'the last provider')]):
-            raise PeerError('Not changed: the stored key and the assistant stay as they were.')
     return _switch(folder, entry) + [
         'Assistant: Claude Code %(version)s at %(path)s' % entry if kind == 'claude' else
         'Assistant: none. The chat page offers shared-knowledge search and members; no model runs here.']
