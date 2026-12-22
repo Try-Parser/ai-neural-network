@@ -182,3 +182,4 @@ h2 .net-quiet{font-size:13px}
   .net-map-detail{min-height:66px}
   .net-map-legend{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;line-height:1.3}
 }
+@media (max-width:319px){ .net-map-legend{grid-template-columns:minmax(0,1fr)} }   /* Two columns of words no longer fit. */
