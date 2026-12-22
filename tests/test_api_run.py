@@ -91,6 +91,13 @@ class RequestTests(RunCase):
             run = self.make(server.url)
             self.assertEqual((list(run.events()), run.status, server.requests), ([], 'off', []))
 
+    def test_a_trusted_certificate_of_another_host_gets_nothing(self):
+        server = self.serve(af.reply(body=af.words()), hosted=True)
+        url = server.url.replace(af.HOST, af.OTHER)
+        af.store_key(self.node.folder, url)
+        run = self.make(url)
+        self.assertEqual((list(run.events()), run.status, server.connections, server.requests), ([], 'off', 1, []))
+
     def test_a_redirect_is_never_followed(self):
         other = self.serve(af.reply(body=af.words()))
         for status in (301, 302, 307, 308):
