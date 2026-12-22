@@ -1,16 +1,17 @@
 """The monitoring page on the chat page's own server (/network): its report needs the page key, the key travels only in a
 link's fragment, and both pages load beside streaming answers."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from http.client import HTTPConnection
 import io
 import json
 from pathlib import Path
 import re
 import threading
+import time
 import unittest
 
 import peer_fixture as fixture
-from peernode import chat, status, web
+from peernode import chat, status, store, web
 
 ASSETS = Path(__file__).resolve().parents[1] / 'peernode' / 'web'
 NETWORK_FILES = ('/network', '/status.js', '/network-map.js', '/status.css')
@@ -66,15 +67,23 @@ class OnePageTests(unittest.TestCase):
         self.assertEqual(self.report()[0], 200)
 
     def test_the_report_is_the_status_pages_counts_and_changes_nothing(self):
+        now = int(time.time())
+        live = {'v': 1, 'kind': 'status', 'name': 'alice', 'at': now, 'busy': True,
+                'sessions': [{'folder': 'secret-folder', 'client': 'secret-client', 'since': now}]}
+        with closing(self.bob.open()) as db, store.transaction(db):
+            fingerprint = db.execute("SELECT fp FROM certs WHERE name='alice'").fetchone()['fp']
+            db.execute('INSERT OR REPLACE INTO statuses(name, at, fp, record) VALUES(?,?,?,?)',
+                       ('alice', now, fingerprint, json.dumps({'status': live})))
         before = (self.bob.folder / 'peer.sqlite3').read_bytes()
         body = self.report()[2]
         served, direct = json.loads(body), json.loads(json.dumps(status.report(self.bob.folder)))
         for each in (served, direct):   # The age of a live status moves with the clock.
             for member in each['members']:
-                (member['live'] or {}).pop('age', None)
+                member['live'].pop('age')
         self.assertEqual(served, direct)
         self.assertEqual(served['members'][0]['name'], 'alice')
-        for text in (b'never reach the page', b'PRIVATE', b'"sessions"', b'"folder"'):
+        self.assertEqual(served['members'][0]['live'], {'busy': True, 'sessionCount': 1})
+        for text in (b'never reach the page', b'PRIVATE', b'"sessions"', b'secret-folder', b'secret-client'):
             self.assertNotIn(text, body)
         self.assertEqual((self.bob.folder / 'peer.sqlite3').read_bytes(), before)
 
