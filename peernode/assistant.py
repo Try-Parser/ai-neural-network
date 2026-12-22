@@ -381,6 +381,9 @@ class Run:
                 if event is _END:
                     break
                 if event is _OVERLONG:
+                    if self.halted:   # The stop itself cut this line short.
+                        self.status = 'stopped'
+                        return
                     if self.on_overlong is not None:
                         self.on_overlong()
                     self.status = 'failed'

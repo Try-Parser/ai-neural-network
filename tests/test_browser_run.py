@@ -4,6 +4,7 @@ import io
 import json
 import os
 import socket
+import sys
 import threading
 import time
 import unittest
@@ -143,6 +144,24 @@ class LimitTests(bf.BrowserCase):
         self.assertEqual(items[-1], {'t': 'done', 'status': 'failed'})
         self.assertIs(nodes.read_config(self.alice.folder)['browser'], False)
         self.assertNotIn('never', ''.join(item.get('d', '') for item in items if item['t'] == 'text'))
+
+    def test_a_line_cut_by_stop_leaves_the_browser_on(self):
+        marker, emitted = self.alice.folder / 'half-line', []
+        child = ('import pathlib, sys, time; sys.stdout.write(\'{"type": "assis\'); sys.stdout.flush(); '
+                 'pathlib.Path(%r).touch(); time.sleep(60)' % str(marker))
+        run = assistant.OwnRun([sys.executable, '-I', '-c', child], ['none'], 'go')
+        broker = approval.Broker(self.alice.folder, emitted.append, (), stop=run.stop, switch_off=browser.switch_off)
+        run.observer, run.on_overlong = broker.observe, broker.overlong
+
+        def stopped():   # Stop lands after the loop's own halted check, so the cut line is the next event it reads.
+            if marker.exists() and not run.halted:
+                run.stop()
+                run.process.wait(10)
+            return False
+
+        self.assertEqual(list(run.events(stopped=stopped)), [])
+        self.assertEqual((run.status, broker.reason, emitted), ('stopped', None, []))
+        self.assertIs(nodes.read_config(self.alice.folder)['browser'], True)
 
     def test_a_card_shown_at_minute_9_gets_its_full_10_minutes_and_then_stops_the_run(self):
         clock, alive, owner_wait = [0.0], [], threading.Event()
