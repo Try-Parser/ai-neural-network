@@ -8,7 +8,7 @@
   <script src="status.js" defer></script>
 </head>
 <body>
-  <main class="net" aria-labelledby="net-title">
+  <main class="net is-unread" aria-labelledby="net-title">
     <header class="net-head">
       <div class="net-head-text">
         <a id="net-back" class="net-back" href="/" hidden><svg viewBox="0 0 24 24" width="20" height="20"
@@ -18,7 +18,7 @@
         <p class="net-sub">Read-only counts and identities. Nothing can be changed here; review decisions stay in the terminal.</p>
       </div>
       <div class="net-head-actions">
-        <button type="button" id="net-refresh" class="net-refresh">Refresh</button>
+        <button type="button" id="net-refresh" class="net-button">Refresh</button>
         <p id="net-status" class="net-status" role="status" aria-live="polite">Loading…</p>
       </div>
     </header>
@@ -30,6 +30,16 @@
         terminal and open the address it prints.</p>
     </section>
 
+    <section id="net-alone" class="net-card" aria-labelledby="net-alone-title" hidden>
+      <h2 id="net-alone-title">This machine is not in a network yet</h2>
+      <p>A network lets machines share short lessons and answer prompts for each other. When this machine joins one, its
+        members, the map and the counts show here.</p>
+      <p id="net-alone-link">Settings on the chat page shows each step to join.</p>
+      <a id="net-settings" class="net-button" href="/#settings">Open Settings</a>
+      <p id="net-alone-words">To join, start the chat page in a terminal on this machine (peernode.py chat) and open
+        Settings there: it shows each step.</p>
+    </section>
+
     <section class="net-machine" aria-labelledby="net-machine-title">
       <h2 id="net-machine-title" class="net-label" tabindex="-1">This machine</h2>
       <div class="net-machine-row">
@@ -37,6 +47,10 @@
         <ul id="net-machine-tags" class="net-tags" aria-label="Machine state"></ul>
       </div>
       <p id="net-machine-meta" class="net-meta"></p>
+      <details class="net-more">
+        <summary>Technical details</summary>
+        <dl id="net-machine-facts" class="net-facts"></dl>
+      </details>
     </section>
 
     <section class="net-kpis" aria-label="Summary">

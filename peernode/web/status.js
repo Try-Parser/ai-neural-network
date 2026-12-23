@@ -99,29 +99,38 @@
     target.focus({ preventScroll: true });
   }
 
+  function facts(list, pairs) {
+    list.replaceChildren();
+    for (const [label, value] of pairs) list.append(element("dt", "", label), element("dd", "", value));
+  }
+
   function machine(report) {
     const self = report.machine;
-    $("net-machine-name").textContent = self.name || "not joined";
+    $("net-machine-name").textContent = self.name;
     const tags = $("net-machine-tags");
-    tags.replaceChildren();
-    const sharing = element("li", "net-tag", self.sharing ? "Shares · " + self.mode + " at " + self.listen
-                                                         : "Connects outward only");
-    const listener = element("li", "net-tag");
-    listener.append(stateBadge(self.serveRunning ? "ok" : "offline",
-      { ok: "Listener running", offline: self.sharing ? "Listener stopped" : "No listener" }));
-    tags.append(sharing, listener);
-    $("net-machine-meta").textContent = "Own head " + number.format(self.ownHead) + " · network chain head " +
-      number.format(report.networkChainHead) + " · network fingerprint " + (short(self.networkFingerprint, 16) || "unknown") +
-      " · forbidden terms " + (self.forbiddenTerms === null || self.forbiddenTerms === undefined ? "not set (publishing off)"
-                                : number.format(self.forbiddenTerms));
-    $("net-machine-meta").title = self.networkFingerprint || "";
+    tags.replaceChildren(element("li", "net-tag", self.sharing ? "Accepts connections · " + self.mode + " at " + self.listen
+                                                               : "Connects outward only"));
+    if (self.sharing || self.serveRunning) {   // A machine that only connects outward needs no listener: nothing to say.
+      const listener = element("li", "net-tag");
+      listener.append(stateBadge(self.serveRunning ? "ok" : "offline", { ok: "Listener running", offline: "Listener stopped" }));
+      tags.append(listener);
+    }
+    const known = new Set(report.members.map((member) => member.name)).size;
+    const terms = self.forbiddenTerms;
+    $("net-machine-meta").textContent = (known ? "In a network; knows " + number.format(known) + " other machine" +
+      (known === 1 ? "" : "s") + "." : "In a network; no other machine known yet.") +
+      (terms === null ? " It cannot share lessons until its list of forbidden terms is set." : "");
+    facts($("net-machine-facts"), [["Own head", number.format(self.ownHead)],
+      ["Network chain head", number.format(report.networkChainHead)],
+      ["Network fingerprint", self.networkFingerprint || "unknown"],
+      ["Forbidden terms", terms === null ? "not set (publishing off)" : number.format(terms)]]);
   }
 
   function kpis(report) {
     const list = report.members;
     const online = list.filter((member) => member.state === "ok").length;
-    $("net-kpi-online").textContent = number.format(online) + " / " + number.format(list.length);
-    $("net-kpi-online-note").textContent = list.length - online ? (list.length - online) + " need a look" : "all reachable";
+    $("net-kpi-online").textContent = list.length ? number.format(online) + " / " + number.format(list.length) : "0";
+    $("net-kpi-online-note").textContent = !list.length ? "none known yet" : list.length - online ? (list.length - online) + " need a look" : "all reachable";
     const today = list.reduce((sum, member) => sum + member.receivedToday, 0);
     const total = list.reduce((sum, member) => sum + member.receivedTotal, 0);
     $("net-kpi-today").textContent = number.format(today);
@@ -174,14 +183,11 @@
 
   function listener(report) {
     const serve = report.serve;
-    const list = $("net-serve");
-    list.replaceChildren();
-    const pairs = !report.machine.sharing && !serve ? [["Listener", "None. This machine connects outward."]] : [
+    facts($("net-serve"), !report.machine.sharing && !serve ? [["Listener", "None. This machine connects outward."]] : [
       ["Address", report.machine.listen ? report.machine.listen + " · " + report.machine.mode : "not set"],
       ["Started", serve ? ago(serve.started) : "never"],
       ["Connections since start", serve ? number.format(serve.connections) : "0"],
-      ["Counters written", serve ? ago(serve.written) : "never"]];
-    for (const [label, value] of pairs) list.append(element("dt", "", label), element("dd", "", value));
+      ["Counters written", serve ? ago(serve.written) : "never"]]);
     $("net-slots").hidden = !serve;
     if (serve) {
       $("net-slots-text").textContent = serve.peakSlots + " of " + SLOTS + " connection slots";
@@ -204,11 +210,12 @@
   }
 
   function render(report) {
-    if (!report.configured) {
-      $("net-status").textContent = "This machine has no peer node yet. " +
-        (HOSTED ? "Set it up in Settings on the chat page." : "Run peernode.py init in a terminal.");
-      return;
-    }
+    const alone = !report.configured || !report.machine.joined;   // In no network: what to do, no figures.
+    document.querySelector("main").classList.toggle("is-alone", alone);
+    $("net-alone").hidden = !alone;
+    document.querySelector("main").classList.remove("is-unread");
+    $("net-status").textContent = "Updated " + new Date().toLocaleTimeString() + ".";
+    if (alone) return;
     machine(report);
     kpis(report);
     members(report.members);
@@ -217,7 +224,6 @@
     hourly(report);
     listener(report);
     revoked(report.revoked);
-    $("net-status").textContent = "Updated " + new Date().toLocaleTimeString() + ".";
   }
 
   function takeKey() {   // As chat.js does: the key is stored for this tab and leaves the address bar.
@@ -228,6 +234,7 @@
     }
     const key = sessionStorage.getItem(KEY_NAME);
     $("net-back").href = key ? "/#k=" + key : "/";   // Also right when it is opened in another tab.
+    $("net-settings").href = key ? "/#k=" + key + "&settings" : "/#settings";
     $("net-back").hidden = false;
   }
 
@@ -262,6 +269,8 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    for (const id of ["net-alone-link", "net-settings"]) $(id).hidden = !HOSTED;   // `status --web` has no Settings.
+    $("net-alone-words").hidden = HOSTED;
     if (HOSTED) {
       takeKey();
       window.addEventListener("hashchange", () => {   // A new link pasted into this tab changes only the fragment.

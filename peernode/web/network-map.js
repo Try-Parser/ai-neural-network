@@ -107,8 +107,8 @@ window.PeerNetworkMap = (function () {
       const turn = share[index] < 3 ? 0.25 : index % 2 ? 0.5 / share[index] : 0;   // One or two machines sit beside.
       for (let slot = 0; slot < share[index]; slot += 1) points.push(ring.point(turn + slot / share[index]));
     });
-    const reach = count ? found.reach : 34;
-    return { names: kind === NAMED, points, centre: [width / 2, reach + kind.top], height: 2 * reach + kind.top + kind.bottom };
+    return { names: kind === NAMED, points, centre: [width / 2, found.reach + kind.top],
+      height: 2 * found.reach + kind.top + kind.bottom };
   }
 
   function route(from, to, others) {
@@ -207,7 +207,6 @@ window.PeerNetworkMap = (function () {
   }
 
   function summary(machines) {
-    if (!machines.length) return "No other machines known yet. They appear after the first exchange.";
     const count = (link) => machines.filter((machine) => machine.link === link).length;
     const parts = [[count("recent"), "exchanged directly in the last 15 minutes"], [count("earlier"), "directly before that"],
       [count("relayed"), "known only through other machines"], [count("none"), "not heard from yet"]];
@@ -279,7 +278,7 @@ window.PeerNetworkMap = (function () {
     }
 
     const [middleX, middleY] = place.centre;
-    put(middleX, middleY, "self", selfMark(), report.machine.name || "Not joined",
+    put(middleX, middleY, "self", selfMark(), report.machine.name,
       ["This machine", report.machine.sharing ? "Accepts connections" : "Connects outward"], null, tools.openSelf);
     const spots = place.points.map(([x, y]) => [middleX + x, middleY + y]);
     machines.forEach((machine, index) => {
@@ -296,7 +295,7 @@ window.PeerNetworkMap = (function () {
     detail.dataset.hint = "Point at a machine for its details, or press Tab and then the arrow keys. Select it to go to its row.";
     detail.textContent = detail.dataset.hint;
     document.getElementById("net-map-summary").textContent = summary(machines) +
-      (place.names || !machines.length ? "" : " Names are left out here to save space.");
+      (place.names ? "" : " Names are left out here to save space.");
     const again = focused && items.find((item) => item.dataset.key === focused);
     if (again) again.focus({ preventScroll: true });
   }
@@ -325,9 +324,10 @@ window.PeerNetworkMap = (function () {
 
   function render(report, tools) {
     const card = document.getElementById("net-map-card");
+    card.hidden = !report.members.length;   // A lone dot and its legend say nothing; the members card has the words.
+    if (card.hidden) return;
     const first = !current;
     current = { report, tools };
-    card.hidden = false;
     legend();
     draw();
     if (first) {
