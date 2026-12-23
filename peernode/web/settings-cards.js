@@ -225,9 +225,11 @@ function copyLine(label, text) {
 
 function signedMachines(s) {
   const issued = s.owner.issued;
-  const active = issued.filter((row) => row.state === 'active');
+  const own = (row) => row.name === s.machine.name;
+  const active = issued.filter((row) => row.state === 'active').sort((a, b) => own(a) - own(b));   // This machine last.
   const revoke = set.out.revoke && set.out.revoke.preview;
-  const select = el('select', {}, ...active.map((row) => el('option', {value: row.name, text: row.name})));
+  const select = el('select', {}, ...active.map((row) => el('option', {value: row.name,
+    text: row.name + (own(row) ? ' (this machine)' : '')})));
   select.addEventListener('change', () => {   // The chosen machine's newest known entry number to start from.
     $('set-rev-seq').value = String((active.find((row) => row.name === select.value) || {head: 0}).head);
   });

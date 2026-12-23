@@ -137,6 +137,7 @@ class PlainPageTests(unittest.TestCase):
         self.assertEqual(script.count('text: m.reads'), 2)   # Who may read a chat is said before joining too.
         self.assertEqual(script.count(' reads, ...waiting'), 2)
         self.assertNotIn('open: true', script)
+        self.assertIn('.sort((a, b) => own(a) - own(b))', script)   # The first one offered for removal is never this machine.
 
     def test_page_refusals_mark_their_field_in_plain_words(self):
         fields = (WEB / 'settings.js').read_text(encoding='utf-8')
