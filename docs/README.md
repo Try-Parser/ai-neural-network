@@ -151,10 +151,9 @@ revocation deletes the revoked machine's status.
 
 #### Running now: agents and workflows by name
 
-The **Running now** card on the chat page's **Network and monitoring** page shows, for this machine and every member,
-the open assistants and the agents and workflows they run now. A row is there while the work runs and gone after; there
-is no history, no progress and no result. The terminal's `status` and `peer_status` show the same; `status --web` has no
-key and shows counts only.
+The **Running now** card on **Network and monitoring** shows, for every machine, the open assistants and the agents
+and workflows they run now. A row is there while the work runs and gone after; no history, progress or result. The
+terminal's `status` and `peer_status` show the same; `status --web` has no key and shows counts only.
 
 Names of agents and workflows come from Claude Code's own hooks, which you add once. The node never edits your Claude
 Code settings. Paste this sentence into your own Claude Code, followed by the block:
@@ -183,13 +182,14 @@ Before you add it, know what it does:
   logs or sends them. Prompts, answers, titles, full paths and the ids of agents and sessions never leave either.
 - A hook can hold the start or the end of an agent for up to 2 seconds while the server is busy (an `ask_machine` call
   that waits for its answer). It can never stop or steer an agent.
-- While your assistant works, this machine contacts the network at most every 2 minutes, and every 10 minutes while an
-  agent or workflow runs. With nothing running it contacts no one.
+- While your assistant works, this machine contacts the network at most every 2 minutes, and every 10 minutes while
+  something runs. With nothing running it contacts no one.
 
-Removing the block turns it off. Restart open Claude Code sessions after adding or removing it. Limits: a change can
-reach other machines up to 2 minutes late; an agent you interrupt stays listed until that session's next finished turn;
-members on an older version count these rows as sessions; other assistants show as open, without agent names; a hook of
-a project or plugin, or an assistant with a shell, can add names (screened, at most 20) to this machine's list.
+Removing the block turns it off. Restart open sessions after a change. Limits: a change can reach other machines up to
+2 minutes late; an interrupted agent stays listed until its session's next finished turn; one that waits for its own
+background command is not listed while it waits; members on an older version count these rows as sessions; other
+assistants show as open, without agent names; a hook of a project or plugin, or an assistant with a shell, can add
+names (screened, at most 20) to this machine's list.
 
 ## Listening (optional; a few listeners are enough)
 
