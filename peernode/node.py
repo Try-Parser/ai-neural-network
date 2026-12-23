@@ -1,12 +1,12 @@
 """One member as the commands see it: its folder, config, store, pinned OpenSSL and its own signed log."""
 import json
-import os
 from pathlib import Path
 import time
 
 from . import identity, store
 from .crypto import NETWORK, OpenSSL, PeerError, cert_fingerprint
 from .exchange import canonical, digest, valid_entry
+from .lock import replace_file
 from .verify import Applier
 
 CONFIG = 'config.json'
@@ -25,7 +25,7 @@ def write_config(folder, config):
     path = Path(folder) / CONFIG
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(config, indent=1, sort_keys=True) + '\n', encoding='utf-8')
-    os.replace(temporary, path)
+    replace_file(temporary, path)
 
 
 class Node:

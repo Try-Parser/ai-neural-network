@@ -18,7 +18,8 @@ FOLDER_NAME = re.compile(r'[A-Za-z0-9._-]{1,40}')
 SESSIONS = 'sessions'
 LOCK_NAME = re.compile(r'[0-9]{1,10}\.lock')
 TEMP_NAME = re.compile(r'[0-9]{1,10}\.tmp')
-FREE_AFTER = 10.0
+OPENSSL_TEMP = re.compile(r'tmp-[a-z0-9_]{8}')   # crypto.OpenSSL.temp, in the data folder itself.
+FREE_AFTER, TEMP_AFTER = 10.0, 60.0   # Seconds; one OpenSSL call takes at most 20.
 TRIES, PAUSE = 3, 0.1   # Retries after the first try, 100 ms apart (the status maker probes the same lock).
 
 
@@ -61,23 +62,6 @@ def _same_file(handle, path):
         return False
 
 
-def _replace(temporary, target, tries, pause):
-    """os.replace, tried again after pause (a reader may hold the target open on Windows); the temporary file is
-    removed when every try fails."""
-    for attempt in range(tries + 1):
-        try:
-            os.replace(temporary, target)
-            return
-        except OSError:
-            if attempt == tries:
-                try:
-                    temporary.unlink()
-                except OSError:
-                    pass
-                raise
-            time.sleep(pause)
-
-
 class Registration:
     """This process's session row; holds its lock until close()."""
 
@@ -102,6 +86,7 @@ class Registration:
             self.row = {'folder': folder_label(cwd, home, screen), 'client': client_label(client),
                         'since': int(time.time() if now is None else now)}
             self.write([])
+            _clear_left_over(folder)
         except BaseException:
             self.close()
             raise
@@ -116,7 +101,7 @@ class Registration:
             return
         temporary = self.info_path.with_suffix('.tmp')
         temporary.write_text(json.dumps(dict(self.row, work=rows) if rows else self.row), encoding='utf-8')
-        _replace(temporary, self.info_path, *self.retries)
+        lock.replace_file(temporary, self.info_path, *self.retries)
 
     def close(self):
         if self.handle is None:
@@ -146,12 +131,19 @@ def _rows(info_path):
     return row, [item for item in found if valid_session(item) and work.ROW.fullmatch(item['client'])]
 
 
-def _remove_if_older(path, now):
+def _remove_if_older(path, now, age=FREE_AFTER):
     try:
-        if now - path.stat().st_mtime > FREE_AFTER:
+        if now - path.stat().st_mtime > age:
             path.unlink()
     except OSError:
         pass
+
+
+def _clear_left_over(folder):
+    """The temporary files of a process that was killed during an exchange."""
+    for path in Path(folder).glob('tmp-*'):
+        if OPENSSL_TEMP.fullmatch(path.name) and path.is_file():
+            _remove_if_older(path, time.time(), TEMP_AFTER)
 
 
 def listed(folder, now=None):

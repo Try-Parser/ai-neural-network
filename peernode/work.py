@@ -14,6 +14,7 @@ KINDS = {'subagent': ('agent', 'agent_type'), 'workflow': ('workflow', 'name')} 
 ROW = re.compile(r'(agent|workflow)\.([A-Za-z0-9._-]*)')
 NAME = re.compile(r'[A-Za-z0-9._-]+')
 MAX_NAME, MAX_WORK, MAX_ID = 27, 20, 200
+MAX_KEPT = 200   # Items in memory: more than are sent, so one that still runs comes back when newer ones end.
 AGAIN = 600   # While something runs, the status goes out again every 10 minutes, inside the 15 it is shown for.
 
 
@@ -75,7 +76,7 @@ class Work:
             self.items.pop(key, None)
         elif event == 'Stop':
             self._settle(_listed(tasks))
-        for key in list(self.items)[:-MAX_WORK]:
+        for key in list(self.items)[:-MAX_KEPT]:
             del self.items[key]
 
     def _settle(self, listed):
@@ -92,7 +93,9 @@ class Work:
             self._add(key, kind, name)
 
     def rows(self):
-        return [{'client': '%s.%s' % (kind, name), 'since': since} for kind, name, since in self.items.values()]
+        """The newest 20."""
+        return [{'client': '%s.%s' % (kind, name), 'since': since}
+                for kind, name, since in list(self.items.values())[-MAX_WORK:]]
 
 
 class Sender:

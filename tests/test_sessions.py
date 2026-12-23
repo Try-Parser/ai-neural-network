@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import peer_fixture as fixture
-from peernode import lock, sessions, tools
+from peernode import lock, node as nodes, sessions, tools
 from peernode.crypto import PeerError
 from peernode.screen import Screen
 
@@ -188,6 +188,36 @@ class RegistrationTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 sessions.Registration(self.alice.folder, self.work, 'claude-code')
         self.assertEqual(list(folder.iterdir()), [])   # No .tmp, no row, the lock let go.
+
+    def test_a_config_write_outlasts_a_reader_that_holds_the_file(self):
+        config, real, calls = self.alice.config, os.replace, []
+
+        def busy(source, target):
+            calls.append(1)
+            if len(calls) < 3:
+                raise PermissionError('in use')
+            return real(source, target)
+
+        with patch.object(os, 'replace', busy):
+            nodes.write_config(self.alice.folder, dict(config, follow=['one']))
+        self.assertEqual((len(calls), nodes.read_config(self.alice.folder)['follow']), (3, ['one']))
+        with open(self.alice.folder / 'config.json', 'rb') as reader:   # For real: Windows refuses the replace while it is open.
+            threading.Timer(0.15, reader.close).start()
+            nodes.write_config(self.alice.folder, dict(config, follow=['two']))
+        self.assertEqual(nodes.read_config(self.alice.folder)['follow'], ['two'])
+        with patch.object(os, 'replace', side_effect=PermissionError('in use')), self.assertRaises(OSError):
+            nodes.write_config(self.alice.folder, dict(config, follow=['three']))
+        self.assertEqual(nodes.read_config(self.alice.folder)['follow'], ['two'])
+        self.assertFalse((self.alice.folder / 'config.tmp').exists())
+
+    def test_a_new_session_deletes_what_a_killed_one_left_in_the_data_folder(self):
+        folder, now = self.alice.folder, time.time()
+        names = {'tmp-abcd1234': 61, 'tmp-efgh5678': 30, 'tmp-notes.txt': 9999, 'tmp-of-the-owner': 9999}
+        for name, age in names.items():
+            (folder / name).write_bytes(b'x')
+            os.utime(folder / name, (now - age, now - age))
+        sessions.Registration(folder, self.work, 'claude-code').close()
+        self.assertEqual(sorted(path.name for path in folder.glob('tmp-*')), sorted(set(names) - {'tmp-abcd1234'}))
 
     def test_temporary_rows_older_than_10_seconds_are_deleted(self):
         folder = self.alice.folder / sessions.SESSIONS

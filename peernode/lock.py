@@ -1,6 +1,6 @@
 """Locks in the peer folder: serve's single instance (retry once after 1 s, then exit naming the holder) and the
 one assistant run per machine shared by the chat page and delegated prompts (busy after 3 tries 100 ms apart, which
-outlast the status maker's brief probe of the same lock).
+outlast the status maker's brief probe of the same lock); and replacing a file that a reader may hold for a moment.
 """
 from contextlib import contextmanager
 import os
@@ -13,6 +13,23 @@ else:
     import fcntl
 
 from .crypto import PeerError
+
+
+def replace_file(temporary, target, tries=3, pause=0.1):
+    """os.replace, tried again after pause (a reader may hold the target open on Windows); the temporary file is
+    removed when every try fails."""
+    for attempt in range(tries + 1):
+        try:
+            os.replace(temporary, target)
+            return
+        except OSError:
+            if attempt == tries:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+                raise
+            time.sleep(pause)
 
 
 def _try_lock(handle):

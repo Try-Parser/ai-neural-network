@@ -4,7 +4,7 @@ import time
 import unittest
 
 import peer_fixture as fixture
-from peernode import exchange, sessions, work
+from peernode import exchange, sessions, statuses, tools, work
 from peernode.screen import Screen
 
 
@@ -75,10 +75,25 @@ class ListTests(unittest.TestCase):
             self.work.take('SubagentStart', 'a1', 'Explore')
         self.assertEqual(self.work.rows(), [{'client': 'agent.Explore', 'since': 100}])
 
-    def test_the_newest_20_are_kept(self):
+    def test_the_newest_20_are_sent_and_the_others_come_back_when_those_end(self):
         for index in range(25):
             self.work.take('SubagentStart', 'a%d' % index, 'n%02d' % index)
         self.assertEqual(self.names(), ['agent.n%02d' % index for index in range(5, 25)])
+        for index in range(10, 25):
+            self.work.take('SubagentStop', 'a%d' % index, 'n%02d' % index)
+        self.assertEqual(self.names(), ['agent.n%02d' % index for index in range(10)])
+        self.work.take('Stop', '', '', listed(*(dict(AGENT, id='l%d' % index, agent_type='m%02d' % index) for index in range(25))))
+        self.work.take('SubagentStop', 'l24', 'm24')
+        self.assertEqual(self.names(), ['agent.m%02d' % index for index in range(4, 24)])
+
+    def test_no_more_than_200_are_held_in_memory(self):
+        for index in range(300):
+            self.work.take('SubagentStart', 'a%d' % index, 'n%d' % index)
+        self.assertEqual(list(self.work.items), ['a%d' % index for index in range(100, 300)])
+
+    def test_work_without_a_name_reads_as_hidden_never_as_its_description(self):
+        self.work.take('Stop', '', '', listed({'id': 'w1', 'type': 'workflow'}, {'id': 'a1', 'type': 'subagent'}))
+        self.assertEqual(self.names(), ['workflow.-', 'agent.-'])
 
 
 class NameTests(unittest.TestCase):
@@ -165,14 +180,22 @@ class SenderTests(unittest.TestCase):
         sender.mark()
         self.finish(sender)
 
-    def test_close_ends_a_waiting_thread(self):
+    def test_work_that_goes_on_is_sent_again_before_its_last_status_is_too_old(self):
+        self.assertLess(work.AGAIN + tools.REFRESH_AFTER, statuses.STALE)
+
+    def test_close_ends_a_waiting_thread_and_a_late_call_starts_none(self):
         sender = self.sender(waits=[60, 60])
         sender.mark()
         thread = sender.thread
+        self.assertTrue(thread.daemon)   # A killed or finished server never waits for it.
         sender.close()
         thread.join(5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(self.sent, [])
+        late = self.sender()
+        late.close()
+        late.mark()
+        self.assertIsNone(late.thread)
 
 
 if __name__ == '__main__':
