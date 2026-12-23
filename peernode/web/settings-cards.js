@@ -74,6 +74,25 @@ function browserCard(m) {
     }, false, 'Save browser setting'));
 }
 
+function connectCard(m, connect) {   // Also for a machine set up long ago: `init` and `join` print the line only once.
+  const node = fold('set-connect', 'Connect your assistant', help('Other people in your network will see the names of your '
+    + 'project folders, agents and workflows.'), steps(
+    connect.command ? ['Connect Claude Code: copy this command.', copyBlock(COMMAND(m), connect.command, 'set-connect-cmd'),
+      help(PASTE(m)), help('If it says that peer-node already exists, run this first, then the command above again: '
+        + connect.remove)]
+      : ['Connect Claude Code.', help('The command cannot be copied safely from this install. The guide (docs/README.md) shows it.')],
+    ['To show the names of agents and workflows, paste this sentence into Claude Code.',
+      copyBlock('Sentence', connect.sentence, 'set-connect-say')],
+    ['Right after it, paste this block and send both.', copyBlock('Hook block', connect.hooks, 'set-connect-hooks')],
+    ['Close and reopen your Claude Code sessions.', help('Start any agent, then open Network and monitoring: it shows '
+      + 'under this machine.')]),
+  fold('set-connect-more', 'Use Codex or another app', copyBlock('Lines for the app', connect.lines.join('\n'),
+    'set-connect-lines')));
+  node.firstChild.replaceChildren(el('span', {}, el('span', {className: 'set-pick-title', text: 'Connect your assistant'}),
+    el('span', {className: 'set-help', text: 'So that it can use the network, and shows on the monitoring page.'})));
+  return el('section', {id: 'set-link', className: 'set-card', 'aria-label': 'Connect your assistant'}, node);
+}
+
 // Network, before joining ------------------------------------------------------------------------------------------
 function startSteps(s) {
   const m = s.machine;
@@ -337,7 +356,7 @@ function render() {
     if (set.out.register && set.out.register.preview && active(set.out.register.preview.name)) set.out.register = {};
     if (set.out.revoke && set.out.revoke.preview && !active(set.out.revoke.preview.name)) set.out.revoke = {};
   }
-  const cards = m.hasKey ? [whoCard(m), browserCard(m)] : [nameCard(), whoCard(m), browserCard(m)];
+  const cards = [...(m.hasKey ? [] : [nameCard()]), whoCard(m), browserCard(m), connectCard(m, s.connect)];
   if (m.joined) cards.push(networkCard(s), connectionsCard(m, Boolean(s.owner)), promptsCard(m));
   else cards.push(soloCard(s), ...(m.accept.on ? [promptsCard(m)] : []));   // Never on without being shown.
   $('set-body').replaceChildren(...cards);

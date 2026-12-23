@@ -22,7 +22,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # -I drops the script folder from sys.path.
 
-from peernode import (api_wire, assistant, browser, chat, connector, identity, install, lock, node as nodes, server, setup, shortcut,  # noqa: E402
+from peernode import (api_wire, assistant, browser, chat, identity, install, lock, node as nodes, server, setup, shortcut,  # noqa: E402
                       status, store, tools, web)
 from peernode.crypto import PeerError, floor_check  # noqa: E402
 from peernode.review import review  # noqa: E402
@@ -30,7 +30,6 @@ from peernode.screen import Screen  # noqa: E402
 from peernode.service import EXIT_KEY_MACHINE, LAUNCHD_FLAG, Service  # noqa: E402
 
 SCRIPT = Path(__file__).resolve()
-mcp_lines = connector.mcp_lines
 
 
 def show(lines):

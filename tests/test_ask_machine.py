@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import claude_fixture as fc
 import peer_fixture as fixture
-from peernode import assistant, chat, client, lock, node as nodes, sessions, status, statuses, store, tools, web
+from peernode import assistant, chat, client, connector, lock, node as nodes, sessions, status, statuses, store, tools, web
 from test_live_view import record, send, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,7 +110,7 @@ class AskMachineTests(Base):
         self.assertNotIn(ASK, ' '.join(assistant.argv(['claude'], ['m']) + assistant.owner_argv(['claude'], ['m'])))
 
     def test_the_codex_block_carries_a_200_second_tool_timeout(self):
-        lines = fixture.cli().mcp_lines('/usr/bin/python3')
+        lines = connector.mcp_lines(None, '/usr/bin/python3')
         self.assertIn('[mcp_servers.peer-node]', lines)
         self.assertIn('\ntool_timeout_sec = 200\n', lines)
 

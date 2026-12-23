@@ -39,10 +39,10 @@ Older systems (Debian 11, Ubuntu 20.04, Apple's built-in Python) lack the floor;
    folder (Windows `%LOCALAPPDATA%\Programs\peer-node`, Linux `~/.local/share/peer-node/app`, macOS
    `~/Library/Application Support/peer-node/app`) and prints the next commands. No `PATH`, profile, registry or
    client setting is changed, and nothing is downloaded.
-3. Update: run the same command from a newer tree. A running listener service is stopped and restarted; the data
-   folder `~/.peer-node` is never touched. Restart open MCP sessions afterwards. Update every member together: a
-   machine on an older version shows as offline to updated machines. Back to the previous release: stop `serve`, run
-   `UPDATE meta SET value='4' WHERE key='format'` on `~/.peer-node/peer.sqlite3` (format-4 code ignores the
+3. Update: run the same command from a newer tree. A running listener service is stopped and restarted; the data folder
+   `~/.peer-node` is never touched. After updating, restart open assistants, the chat page and `serve`. Update every
+   member together: a machine on an older version shows as offline to updated machines. Back to the previous release: stop
+   `serve`, run `UPDATE meta SET value='4' WHERE key='format'` on `~/.peer-node/peer.sqlite3` (format-4 code ignores the
    `statuses` table), then install the older tree.
 4. Remove: `peernode.py remove` (it runs `share off` first while sharing, removes the service, the app folder and the
    chat shortcut this install wrote); `--purge-data` also deletes the data folder after you type `yes`, and is refused
@@ -95,36 +95,36 @@ peernode.py init --name <member-name>
 peernode.py join <member-name>.crt network.crt --network-fingerprint <fingerprint from the owner>
 ```
 
-`setup.txt` in the data folder repeats what to send to the owner. Add one or more listening members to start from
-with `peernode.py seeds add <host:port>` (`seeds` lists them, `seeds remove <host:port>` drops one). Then edit
-`config.json` in `~/.peer-node`: `learning_file` (the file `review` Use appends to; choose a
-plain notes file, never a file your assistant reads as instructions such as `CLAUDE.md` or `AGENTS.md`),
-`forbidden_terms` (your terms file, one literal term per line; publishing is off without it) and `follow` (topics,
-empty means all; never sent anywhere).
+`setup.txt` in the data folder repeats what to send to the owner. Add one or more listening members to start from with
+`peernode.py seeds add <host:port>` (`seeds` lists them, `seeds remove <host:port>` drops one). Then edit `config.json` in
+`~/.peer-node`: `learning_file` (the file `review` Use appends to; choose a plain notes file, never a file your assistant
+reads as instructions such as `CLAUDE.md` or `AGENTS.md`), `forbidden_terms` (your terms file, one literal term per line;
+publishing is off without it) and `follow` (topics, empty means all; never sent anywhere).
 
-MCP client (the same command for every client; no config file is edited for you; `init` and `join` print the exact
-lines with your paths):
+MCP client (the same command for every client; no config file is edited for you). `init` and `join` print the exact lines
+with your paths, and the chat page's Settings always has them, under **Connect your assistant**:
 
 ```
-claude mcp add-json --scope user peer-node '{"command": "<python>", "args": ["-I", "-B", "<app>/peernode.py", "mcp"]}'
+claude mcp add --scope user peer-node -- "<python>" -I -B "<app>/peernode.py" --folder "<folder>" mcp
 
 [mcp_servers.peer-node]        # Codex config.toml
 command = "<python>"
-args = ["-I", "-B", "<app>/peernode.py", "mcp"]
+args = ["-I", "-B", "<app>/peernode.py", "--folder", "<folder>", "mcp"]
 tool_timeout_sec = 200         # ask_machine waits up to 190 s for the other machine's answer
 ```
 
-The printed lines name your data folder (`"--folder", "<folder>"` before `"mcp"`) whenever it is not `~/.peer-node`.
-`--scope user` makes Claude Code start the server in every project, so the live view lists every open assistant, and
-**the name of every project folder you open becomes visible to all members**. Remove an older entry that belongs to one
-project first (`claude mcp remove peer-node` in that project), or that project keeps using it.
+The printed lines leave `--folder "<folder>"` out when your data folder is `~/.peer-node`. When Claude Code says that
+peer-node already exists, run `claude mcp remove --scope user peer-node` first. `--scope user` makes Claude Code start the
+server in every project, so the live view lists every open assistant, and **the name of every project folder you open
+becomes visible to all members**. Remove an older entry that belongs to one project first (`claude mcp remove peer-node`
+in that project), or that project keeps using it.
 
 Tools:
 
 - `ask_peers(query, topics?)` exchanges with up to 8 listening members (5 s) and searches the verified local cache.
 - `publish_entry(topic, text)` queues a screened lesson for review (50 a day).
-- `peer_status()` reports counts and what every member says it is doing now (live view, below); it exchanges once
-  first when this machine's last exchange is older than 2 minutes.
+- `peer_status()` reports counts and what every member says it is doing now (live view, below), this machine left out; it
+  exchanges once first when this machine's last exchange is older than 2 minutes.
 - `ask_machine(name, prompt)` sends one prompt (at most 8,000 characters) to one named member that listens and
   returns `{machine, status, untrusted_answer}`. It sends once: a member that is busy, limited, off or out of reach
   is reported as such, never retried and never swapped for another member. It refuses this machine's own name and a
@@ -137,59 +137,60 @@ Daily: `peernode.py review`.
 
 ### Live view
 
-Every exchange carries each machine's signed status: whether a run holds its run lock (`busy`) and the assistant
-sessions on it that run the plain peer-node MCP server, each with the last component of its working folder (`~` for
-the home folder, `-` for a root or a name the screen refuses), the client's name (for example `claude-code`) and its
-start. Nothing else: no prompt, answer, chat title, command line, full path or offer. A session lists itself while it
-runs (a lock file in `<data>/sessions`, no process scan); `mcp --chat` runs are never listed. Statuses are relayed,
-so a machine that only connects outward is seen through the listening members. Each record is signed with its
-machine's member key and checked on receipt: the signing certificate must name that machine and must not be revoked,
-the record must be at most 15 minutes old and at most 2 minutes ahead, and newer than the one held; at most 19
-records ride a line and the first one that fails its check ends the status part of that message (its entries are
-kept). Statuses live in `peer.sqlite3` (format 5) for 15 minutes, never on the chain or in the learning file; a
-revocation deletes the revoked machine's status.
+Every exchange carries each machine's signed status: whether a run holds its run lock (`busy`) and the assistant sessions
+on it that run the plain peer-node MCP server, each with the last component of its working folder (`~` for the home
+folder, `-` for a root or a name the screen refuses), the client's name (for example `claude-code`) and its start. Nothing
+else: no prompt, answer, chat title, command line, full path or offer. A session lists itself while it runs (a lock file
+in `<data>/sessions`, no process scan); `mcp --chat` runs are never listed. Statuses are relayed, so a machine that only
+connects outward is seen through the listening members. Each record is signed with its machine's member key and checked on
+receipt: the signing certificate must name that machine and must not be revoked, the record must be at most 15 minutes old
+and at most 2 minutes ahead, and newer than the one held; at most 19 records ride a line and the first one that fails its
+check ends the status part of that message (its entries are kept). Statuses live in `peer.sqlite3` (format 5) for 15
+minutes, never on the chain or in the learning file; a revocation deletes the revoked machine's status.
 
 #### Running now: agents and workflows by name
 
 The **Running now** card on **Network and monitoring** shows, for every machine, the open assistants and the agents
-and workflows they run now. A row is there while the work runs and gone after; no history, progress or result. The
-terminal's `status` and `peer_status` show the same; `status --web` has no key and shows counts only.
+and workflows they run now. A row is there while the work runs and gone after; no history, progress or result.
 
-Names of agents and workflows come from Claude Code's own hooks, which you add once. The node never edits your Claude
-Code settings. Paste this sentence into your own Claude Code, followed by the block:
+To set it up:
+1. Connect Claude Code: run the "Claude Code" line that `init` and `join` print (Member, above). Settings on the chat page
+   always has it, with the sentence and block of step 3, under **Connect your assistant**.
+2. Choose your forbidden words: set `forbidden_terms` in `config.json` to a text file with one word per line; without it
+   every name shows as "Name hidden".
+3. In Claude Code, paste: "Add these hooks to my user settings, keep every hook that is there, and show me the change
+   first." and then the block below.
+4. Close and reopen your Claude Code sessions.
+5. Check it: start any agent, open **Network and monitoring**; its name shows under this machine.
 
-> Add these hooks to my user settings, keep every hook that is there, and show me the change first.
+Other people in your network will see the names of your project folders, agents and workflows.
 
 ```json
-{
-  "hooks": {
-    "SubagentStart": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
-      "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}"}}]}],
-    "SubagentStop": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
-      "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}"}}]}],
-    "Stop": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
-      "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}",
-        "tasks": "${background_tasks}"}}]}]
-  }
-}
+{"hooks": {
+  "SubagentStart": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
+    "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}"}}]}],
+  "SubagentStop": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
+    "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}"}}]}],
+  "Stop": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
+    "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}", "tasks": "${background_tasks}"}}]}]
+}}
 ```
 
-Before you add it, know what it does:
-- **Every member sees the names** of your agents and workflows and when they started. A name can hint at a client or a
-  project: your `forbidden_terms` file screens it, and a refused name shows as "Name hidden". Without a readable terms
-  file every name is hidden. A name longer than 27 characters is cut after the check.
+Before you add it:
+- A name can hint at a client or a project: your `forbidden_terms` file screens it, and a refused name shows as "Name
+  hidden". A name longer than 27 characters is cut after the check. The node never edits your Claude Code settings.
 - Task descriptions and shell commands reach only the peer-node process on this computer, which never reads, stores,
   logs or sends them. Prompts, answers, titles, full paths and the ids of agents and sessions never leave either.
-- A hook can hold the start or the end of an agent for up to 2 seconds while the server is busy (an `ask_machine` call
-  that waits for its answer). It can never stop or steer an agent.
+- A hook can hold the start or the end of an agent for up to 2 seconds while the server is busy (an `ask_machine`,
+  `ask_peers` or `peer_status` call that waits for other machines). It never stops or steers one; removing the block ends it.
 - While your assistant works, this machine contacts the network at most every 2 minutes, and every 10 minutes while
   something runs. With nothing running it contacts no one.
 
-Removing the block turns it off. Restart open sessions after a change. Limits: a change can reach other machines up to
-2 minutes late; an interrupted agent stays listed until its session's next finished turn; one that waits for its own
-background command is not listed while it waits; members on an older version count these rows as sessions; other
-assistants show as open, without agent names; a hook of a project or plugin, or an assistant with a shell, can add
-names (screened, at most 20) to this machine's list.
+Limits: a change of the block works after a restart of open sessions; a change of what runs can reach other machines up to
+2 minutes late; a closed assistant can stay on other machines for up to 15 minutes; an interrupted agent stays listed
+until its session's next finished turn; one that waits for its own background command is not listed while it waits;
+members on an older version count these rows as sessions; other assistants show as open, without agent names; a hook of a
+project or plugin, or an assistant with a shell, can add names (screened, at most 20) to this machine's list.
 
 ## Listening (optional; a few listeners are enough)
 
@@ -216,14 +217,14 @@ the network key on a VM. Watch it with `status` over SSH, or `status --web` thro
 
 ## Status
 
-`peernode.py status` prints the report; `status --web [--port N]` serves it on `http://127.0.0.1:8787/` until
-Ctrl+C: this machine (sharing, listener, own head, network fingerprint, forbidden-terms count), members (name,
-certificate fingerprint and serial, registration date, address, state, last exchange, head, received today/total,
-hidden), revoked certificates, waiting counts and listener usage for 48 hours. Loopback only, exact Host and Origin
-checks, read-only, counts only, no form, refreshed on open and on Refresh. Each member also shows its live status:
-busy or idle, its session count and the status age. The terminal `status` adds each session's folder, client and start
-and the running agents and workflows, this machine's own included. `status --web` has no key, so it never shows those
-names; the same page behind the chat page's key does (Running now, above).
+`peernode.py status` prints the report; `status --web [--port N]` serves it on `http://127.0.0.1:8787/` until Ctrl+C: this
+machine (sharing, listener, own head, network fingerprint, forbidden-terms count), members (name, certificate fingerprint
+and serial, registration date, address, state, last exchange, head, received today/total, hidden), revoked certificates,
+waiting counts and listener usage for 48 hours. Loopback only, exact Host and Origin checks, read-only, counts only, no
+form, refreshed on open and on Refresh. Each member also shows its live status: busy or idle, its session count and the
+status age. The terminal `status` adds each session's folder, client and start and the running agents and workflows, this
+machine's own included. `status --web` has no key, so it never shows those names; the same page behind the chat page's key
+does (Running now, above).
 
 The web page also draws a network map with this machine in the centre. A line is one of this machine's own links: thick
 for a direct exchange in the last 15 minutes, thin for an older one, dashed for a member known only through others. The
@@ -234,8 +235,8 @@ says so, and the table lists them.
 The chat page (next section) has the same page: **Network and monitoring** in its sidebar opens it in a new tab at
 `/network` on the chat page's own address, so `chat` is the only command to start. `status --web` stays for servers
 without a chat page. At `/network` the report needs the chat page's key, which the link carries after `#k=` and the page
-takes out of the address bar; a tab left from an earlier `chat` says to open it from the chat page again. There a press
-of **Refresh** also asks the other machines first, at most once in 15 seconds; opening the page asks no one.
+takes out of the address bar; a tab left from an earlier `chat` says to open it from the chat page again. There a press of
+**Refresh** also asks the other machines first, at most once in 15 seconds; opening the page asks no one.
 
 ## Chat page and delegated prompts
 
@@ -445,9 +446,8 @@ key can approve its own cards. One of your own PermissionRequest or plugin hooks
 step run before the run stops. A background subagent's browser step may never reach the page; it is then refused.
 
 Your own prompts: answers from other machines earlier in the chat are part of what your own Claude Code reads, and a
-hostile answer can try to steer a run that has your tools; your own permission rules decide every tool call, the same
-as when you paste text into your own Claude Code, and nothing else does (R79; members' statuses are in that context
-too).
+hostile answer can try to steer a run that has your tools; your own permission rules decide every tool call, the same as
+when you paste text into your own Claude Code, and nothing else does (R79; members' statuses are in that context too).
 
 Live view and `ask_machine`:
 
@@ -479,21 +479,21 @@ assistant, its key or `accept` applies from the next run on. A chat you continue
 earlier messages to the new one, except a chat written for a model on this computer, which only such a model may
 continue.
 
-Delegated prompts with Claude Code: your organisation's managed Claude Code settings, hooks and managed MCP servers still load in a run
-(do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address, user name
-and home folder path from answers (`accept on` says so every time). A plan with paid usage credits never reports a
-limit while credits last, so delegated prompts can spend your money up to your spend limit. The host's owner, its
-programs and its assistant provider can read a prompt sent to it. Chat page: when this machine cannot answer, the
-chat is sent to members with no confirm step; a member that answers busy, limited or off has already received the
-whole chat. The page names every member it sent the chat to while the answer streams; after a reload only the
-machine that answered is shown. A member can claim open to
-attract prompts; the random order, at most 3 tries per send and the caption are the whole control. A limit is read only from the documented texts:
-another wording counts as a failed run, an unreadable reset time as 60 minutes; whether a real limit arrives in exactly
-that form is not proven yet. Only an error result's own text counts (never a turn-limit error, never a line the model
-streamed), so an answer cannot mark the host limited; a real limit that arrives as a model-written line counts as
-failed. A service stop that ends the node without running its stop code (a Windows task stop) can leave a running
-answer's Claude Code going until it finishes by itself (a delegated answer at most 6 turns); Ctrl+C and a Linux service stop end it.
-When the data folder sits inside a git repository, a run is still told that it runs in one (no branch, status or commit
-text reaches it; probed at 2.1.281). Any program of your user can read `chat.sqlite3`, and the page key while `chat` runs; after `chat` stops,
-another local program can take its port, so close the tab. The restriction rests on Claude Code's flags at 2.1.281;
-the run is stopped when its reported tools, plugins or MCP servers differ.
+Delegated prompts with Claude Code: your organisation's managed Claude Code settings, hooks and managed MCP servers still
+load in a run (do not turn `accept on` on such a machine). Askers can learn this machine's Claude account e-mail address,
+user name and home folder path from answers (`accept on` says so every time). A plan with paid usage credits never reports
+a limit while credits last, so delegated prompts can spend your money up to your spend limit. The host's owner, its
+programs and its assistant provider can read a prompt sent to it. Chat page: when this machine cannot answer, the chat is
+sent to members with no confirm step; a member that answers busy, limited or off has already received the whole chat. The
+page names every member it sent the chat to while the answer streams; after a reload only the machine that answered is
+shown. A member can claim open to attract prompts; the random order, at most 3 tries per send and the caption are the
+whole control. A limit is read only from the documented texts: another wording counts as a failed run, an unreadable reset
+time as 60 minutes; whether a real limit arrives in exactly that form is not proven yet. Only an error result's own text
+counts (never a turn-limit error, never a line the model streamed), so an answer cannot mark the host limited; a real
+limit that arrives as a model-written line counts as failed. A service stop that ends the node without running its stop
+code (a Windows task stop) can leave a running answer's Claude Code going until it finishes by itself (a delegated answer
+at most 6 turns); Ctrl+C and a Linux service stop end it. When the data folder sits inside a git repository, a run is
+still told that it runs in one (no branch, status or commit text reaches it; probed at 2.1.281). Any program of your user
+can read `chat.sqlite3`, and the page key while `chat` runs; after `chat` stops, another local program can take its port,
+so close the tab. The restriction rests on Claude Code's flags at 2.1.281; the run is stopped when its reported tools,
+plugins or MCP servers differ.

@@ -75,6 +75,17 @@ def _connector(folder):
     return connector.mcp_lines(folder).rstrip('\n').split('\n')
 
 
+def _connect(folder):
+    """What connects an assistant that is on this computer already, at any time: Claude Code's command, the hooks that
+    name its agents and workflows, and the lines for every other client."""
+    try:
+        command = connector.claude_line(folder)
+    except PeerError:
+        command = ''
+    return {'command': command, 'remove': connector.REMOVE, 'sentence': connector.HOOKS_SENTENCE,
+            'hooks': connector.HOOKS, 'lines': _connector(folder)}
+
+
 def _init(folder, body):
     return {'lines': setup.first_init(folder, body.get('name')), 'connector': _connector(folder)}
 
@@ -365,4 +376,4 @@ def state(folder):
         except PeerError:
             create = ''
     return {'machine': machine, 'owner': _owner(folder, machine['name'], request) if owner else None, 'create': create,
-            'members': _members(folder)}
+            'members': _members(folder), 'connect': _connect(folder)}

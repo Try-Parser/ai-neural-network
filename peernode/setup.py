@@ -14,6 +14,7 @@ import sqlite3
 import sys
 
 from . import api_check, api_run, api_wire, assistant, client, connector, identity, node as nodes, providers, server, store
+from .connector import quoted
 from .crypto import PEM_CERT, PeerError, find_openssl, member_name, normal_fingerprint
 from .screen import Screen
 from .service import Service, allow_ranges
@@ -55,14 +56,6 @@ PEM_CSR = re.compile(r'-----BEGIN CERTIFICATE REQUEST-----\r?\n[A-Za-z0-9+/=\r\n
                      r'-----END CERTIFICATE REQUEST-----\r?\n?')
 HOST = re.compile(r'[A-Za-z0-9.:%-]{1,253}')
 MAX_SECRET, MAX_SEEDS, MAX_SEQ = 1024, 20, 10 ** 9
-
-
-def quoted(path):
-    text = str(path)
-    if any(char in text for char in '"$`!') or any(ord(char) < 32 for char in text):
-        raise PeerError('A path of this install holds a quote, $, `, ! or a control character; type the command '
-                        'yourself.')
-    return '"%s"' % text
 
 
 def command(folder, *words):
