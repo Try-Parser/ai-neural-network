@@ -44,9 +44,9 @@ CUT_NOTE = '\n[The answer was cut at 64 KiB.]'
 BUSY_HERE = 'This computer is busy with another prompt; try again when it ends.'
 CHANGED = 'The assistant was changed while this prompt waited. ' + WRITTEN_HERE
 
-PORT_TAKEN = ('The chat page was not started: port %d on this computer is in use. If the chat page is already running, use its '
-              'browser tab, or open the address its own window shows. If you closed it just now, wait a minute and try '
-              'again; or give another --port.')
+PORT_TAKEN = ('The chat page was not started: port %d on this computer is in use or not allowed. If the chat page is '
+              'already running, use its browser tab, or open the address its own window shows. If you closed it just now, '
+              'wait a minute and try again; or give another --port.')
 
 
 def whole(text):

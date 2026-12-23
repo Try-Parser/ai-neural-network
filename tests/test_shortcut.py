@@ -218,7 +218,7 @@ class CommandTests(unittest.TestCase):
             port = holder.getsockname()[1]
             code, out, errors = self.run_cli('chat', '--port', str(port))
         self.assertEqual((code, out), (2, ''))
-        self.assertIn('port %d on this computer is in use' % port, errors)
+        self.assertIn('port %d on this computer is in use or not allowed' % port, errors)
         self.assertIn('already running', errors)
 
     def test_a_data_folder_that_cannot_be_used_is_not_called_a_taken_port(self):
