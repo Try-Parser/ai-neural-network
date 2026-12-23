@@ -221,24 +221,22 @@ class LockTests(unittest.TestCase):
     def test_the_run_lock_tries_again_past_the_status_makers_probe(self):
         path = Path(tempfile.mkdtemp()) / 'run.lock'
         self.addCleanup(lambda: path.unlink() or path.parent.rmdir())
-        path.write_bytes(b'')
-        stop = threading.Event()
+        for tries, probes, expected in ((3, 1, True), (3, 3, True), (3, 4, False), (0, 1, False)):
+            with self.subTest(tries=tries, probes=probes):   # A probe holds the lock at each of the first `probes` tries.
+                holder, waits = open(path, 'a+b'), []
 
-        def prober():   # The status maker reads `busy` while a run starts.
-            while not stop.is_set():
-                lock.is_held(path)
+                def pause(seconds):
+                    waits.append(seconds)
+                    if len(waits) == probes:
+                        holder.close()
 
-        thread = threading.Thread(target=prober)
-        thread.start()
-        busy = 0
-        try:
-            for _ in range(200):
-                with lock.try_hold(path, tries=3) as held:
-                    busy += not held
-        finally:
-            stop.set()
-            thread.join()
-        self.assertEqual(busy, 0)
+                self.assertTrue(lock._try_lock(holder))
+                try:
+                    with patch.object(lock.time, 'sleep', pause), lock.try_hold(path, tries=tries) as held:
+                        self.assertEqual(held, expected)
+                finally:
+                    holder.close()
+                self.assertEqual(waits, [0.1] * min(tries, probes))
 
 
 if __name__ == '__main__':
