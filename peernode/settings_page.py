@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import threading
 
-from . import api_wire, browser, identity, node as nodes, providers, setup, status, store
+from . import api_wire, browser, connector, identity, node as nodes, providers, setup, status, store
 from .crypto import PeerError, cert_fingerprint, csr_fingerprint, member_name
 from .service import Service
 
@@ -69,12 +69,12 @@ def plain(text):
     return text
 
 
-def _connector():
-    return setup.mcp_lines().rstrip('\n').split('\n')
+def _connector(folder):
+    return connector.mcp_lines(folder).rstrip('\n').split('\n')
 
 
 def _init(folder, body):
-    return {'lines': setup.first_init(folder, body.get('name')), 'connector': _connector()}
+    return {'lines': setup.first_init(folder, body.get('name')), 'connector': _connector(folder)}
 
 
 def _key_warning(folder, config):
@@ -131,7 +131,7 @@ def _browser(folder, body):
 
 def _join(folder, body):
     return {'lines': setup.join_pasted(folder, body.get('certificate'), body.get('networkCertificate'),
-                                       body.get('fingerprint')), 'connector': _connector()}
+                                       body.get('fingerprint')), 'connector': _connector(folder)}
 
 
 def _seeds(folder, body):

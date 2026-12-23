@@ -13,7 +13,7 @@ import re
 import sqlite3
 import sys
 
-from . import api_check, api_run, api_wire, assistant, client, identity, node as nodes, providers, server, store
+from . import api_check, api_run, api_wire, assistant, client, connector, identity, node as nodes, providers, server, store
 from .crypto import PEM_CERT, PeerError, find_openssl, member_name, normal_fingerprint
 from .screen import Screen
 from .service import Service, allow_ranges
@@ -57,16 +57,6 @@ HOST = re.compile(r'[A-Za-z0-9.:%-]{1,253}')
 MAX_SECRET, MAX_SEEDS, MAX_SEQ = 1024, 20, 10 ** 9
 
 
-def mcp_lines(python=None):
-    python = python or sys.executable
-    spec = {'command': python, 'args': ['-I', '-B', str(SCRIPT), 'mcp']}
-    return ('MCP server (no client setting is edited for you):\n'
-            'Claude Code:  claude mcp add-json peer-node \'%s\'\n'
-            'Codex (config.toml):\n[mcp_servers.peer-node]\ncommand = %s\nargs = %s\ntool_timeout_sec = 200\n'
-            'Any other MCP client (stdio): "%s" -I -B "%s" mcp\n' % (
-                json.dumps(spec), json.dumps(python), json.dumps(spec['args']), python, SCRIPT))
-
-
 def quoted(path):
     text = str(path)
     if any(char in text for char in '"$`!') or any(ord(char) < 32 for char in text):
@@ -76,7 +66,7 @@ def quoted(path):
 
 
 def command(folder, *words):
-    """One terminal line for this install: Python, the app and the data folder as absolute paths, quoted as mcp_lines
+    """One terminal line for this install: Python, the app and the data folder as absolute paths, quoted as connector.mcp_lines
     quotes them (PowerShell on Windows). Every word is fixed text or a value the caller checked."""
     line = ' '.join([quoted(sys.executable), '-I -B', quoted(SCRIPT), '--folder', quoted(Path(folder).resolve()),
                      *words])
@@ -264,7 +254,7 @@ def member_init(folder, name, rotate=False):
     text = ('Send to the network owner:\n  %s\n  request fingerprint %s\n  this member\'s own head: %d\n\n'
             'Then on this machine:\n  join %s.crt network.crt --network-fingerprint <from the owner>\n'
             '  share --mode local|public --host <address> --port <port>   (optional, listeners only)\n\n%s'
-            % (Path(folder) / identity.NODE_CSR, fingerprint, head, config['name'], mcp_lines()))
+            % (Path(folder) / identity.NODE_CSR, fingerprint, head, config['name'], connector.mcp_lines(folder)))
     (Path(folder) / 'setup.txt').write_text(text, encoding='utf-8')
     return text.split('\n')
 
@@ -289,7 +279,7 @@ def join(folder, crt_path, network_path, fingerprint):
         member.save_config()
         with closing(member.open()) as db:
             member.remember_own_cert(db)
-    return ['Joined as %s.' % name] + mcp_lines().split('\n')
+    return ['Joined as %s.' % name] + connector.mcp_lines(folder).split('\n')
 
 
 def certificate_box(text, label):
