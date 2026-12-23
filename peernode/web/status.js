@@ -1,7 +1,8 @@
 "use strict";
 // Peer status page, standalone (no shared scripts). Loads /api/status on open and on Refresh;
 // no polling, no forms, text only (textContent). The chat page's server has it too, at /network: there it sends
-// the chat page's key, taken from the link's fragment, and links back to the chat page.
+// the chat page's key, taken from the link's fragment, links back to the chat page, shows the names of what runs, and
+// a press of Refresh (never opening the page) first asks the other machines.
 (function () {
   const $ = (id) => document.getElementById(id);
   const STATES = { ok: "OK", offline: "Offline", forked: "Forked", flooding: "Flooding", revoked: "Revoked" };
@@ -92,6 +93,71 @@
     $("net-member-count").textContent = String(list.length);
     $("net-members-empty").hidden = list.length > 0;
     $("net-members").hidden = list.length === 0;
+  }
+
+  function clock(seconds) {   // The time today, with the day before that.
+    const when = new Date(seconds * 1000);
+    const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return when.toDateString() === new Date().toDateString() ? time :
+      when.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
+  }
+
+  function place(folder) {
+    return folder === "~" ? "home folder" : folder === "-" ? "project name hidden" : "project " + folder;
+  }
+
+  function runRow(name, kind, item, state) {
+    const row = element("li");
+    const title = element("span");
+    title.append(element("span", "net-run-name", name), element("span", "net-quiet", " (" + kind + ")"));
+    const word = element("span");
+    word.append(state);
+    row.append(title, element("span", "net-quiet", place(item.folder) + " · started " + clock(item.since)), word);
+    return row;
+  }
+
+  function runBlock(name, own, live) {
+    const block = element("div", "net-run");
+    const head = element("div", "net-run-head");
+    const title = element("h3", "", name || "This machine");
+    if (own && name) title.append(element("span", "net-quiet", " (this machine)"));
+    head.append(title);
+    block.append(head);
+    if (!live) {
+      head.append(element("p", "net-hint", "No news in the last 15 minutes."));
+      return block;
+    }
+    const heard = live.age < 5 ? "a moment ago" : ago(Date.now() / 1000 - live.age);
+    if (!own) head.append(element("p", "net-hint", "As of " + heard));
+    const state = (word) => own ? stateBadge("ok", { ok: word }) :
+      element("span", "net-quiet", word + " when last heard, " + heard);
+    const rows = element("ul", "net-run-rows");
+    for (const item of live.work) {
+      rows.append(runRow(item.name === "-" ? "Name hidden" : item.name, item.kind, item, state("Running")));
+    }
+    for (const item of live.sessions) {
+      rows.append(runRow("Assistant", item.client === "-" ? "name hidden" : item.client, item, state("Open")));
+    }
+    if (rows.children.length) block.append(rows);
+    const words = !live.sessions.length && !live.work.length ? "No assistant that uses peer-node " + (own ? "is" : "was") + " open." :
+      !live.work.length ? "No agent or workflow reported." : live.full ? "There may be more." : "";
+    if (words) block.append(element("p", "net-hint", words + (words.startsWith("No agent") && live.full ? " There may be more." : "")));
+    return block;
+  }
+
+  function running(report) {   // One block per machine name: a renewed certificate gives a member two table rows.
+    $("net-running-key").hidden = HOSTED;
+    $("net-running-note").hidden = !HOSTED;
+    const list = $("net-running-list");
+    list.replaceChildren();
+    if (!HOSTED) return;
+    list.append(runBlock((report.machine || {}).name, true, report.here));
+    const seen = new Set();
+    for (const member of report.members || []) {
+      if (member.state === "revoked" || seen.has(member.name)) continue;
+      seen.add(member.name);
+      list.append(runBlock(member.name, false, member.live));
+    }
   }
 
   function show(target) {
@@ -209,14 +275,16 @@
     $("net-revoked-empty").hidden = list.length > 0;
   }
 
-  function render(report) {
+  function render(report, note) {
     const unread = !report.configured && report.joined === true;   // In a network, but its files cannot be read.
     const alone = !unread && (!report.configured || !report.machine.joined);   // In no network: what to do, no figures.
     document.querySelector("main").classList.toggle("is-alone", alone);
     $("net-alone").hidden = !alone;
     document.querySelector("main").classList.toggle("is-unread", unread);
     if (unread) throw new Error("report not readable");   // load() says so.
-    $("net-status").textContent = "Updated " + new Date().toLocaleTimeString() + ".";
+    $("net-status").textContent = note || "Updated " + new Date().toLocaleTimeString() + ".";
+    $("net-running").hidden = alone && !HOSTED;   // Without the key it could only name another page.
+    running(report);
     if (alone) return;
     machine(report);
     kpis(report);
@@ -246,7 +314,18 @@
     if (locked) $("net-status").textContent = "No valid key.";
   }
 
-  async function load() {
+  async function ask(headers) {   // One exchange with the other machines; what to say about it.
+    $("net-status").textContent = "Asking the other machines…";
+    const response = await fetch("/api/settings/refresh", { method: "POST", cache: "no-store", body: "{}",
+      headers: { ...headers, "Content-Type": "application/json" } });
+    if (!response.ok) return "";   // Without a valid key the report says so next.
+    const answer = await response.json();
+    if (!answer.contacted) return "";   // In no network: nothing to say about others.
+    if (answer.recent) return "Checked a moment ago.";
+    return answer.contacted.length ? "Checked now." : "No other machine could be reached; this is what was last heard.";
+  }
+
+  async function load(event) {
     const button = $("net-refresh");
     const pressed = document.activeElement === button;   // A disabled button loses the focus: it is given back.
     const main = document.querySelector("main");
@@ -256,11 +335,12 @@
     try {
       const key = HOSTED ? sessionStorage.getItem(KEY_NAME) : null;
       const headers = key ? { "X-Peer-Chat-Key": key } : {};
+      const note = key && event ? await ask(headers) : "";
       const response = await fetch("/api/status", { cache: "no-store", headers });
       lock(response.status === 401);
       if (response.status === 401) return;
       if (!response.ok) throw new Error("status " + response.status);
-      render(await response.json());
+      render(await response.json(), note);
     } catch (error) {
       $("net-status").textContent = "Could not read the peer status. Try Refresh.";
     } finally {

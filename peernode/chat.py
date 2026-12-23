@@ -225,8 +225,8 @@ class Handler(BaseHTTPRequestHandler):
         sessions = self.server.sessions
         if path == '/api/state':
             return self.json(200, self.state())
-        if path == '/api/status':   # The report of `status --web`, for /network: counts only, read-only.
-            return self.json(200, status.report(self.server.folder))
+        if path == '/api/status':   # For /network, behind the key: the report with the names of what runs; read-only.
+            return self.json(200, status.report(self.server.folder, live='detail'))
         if path == '/api/settings':   # The Settings view (section 20); its actions are POSTs below.
             return self.json(*settings_page.view(self.server.folder))
         with closing(sessions.connect()) as db:

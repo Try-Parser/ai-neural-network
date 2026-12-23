@@ -1,7 +1,8 @@
 """Live view (section 19): this machine's signed status, the records it relays and the receive check.
 
 A status is {v:1, kind:"status", name, at, busy, sessions}: busy = a run holds the run lock; sessions = the plain
-peer-node MCP sessions that reported themselves (sessions.py). Signed like entries, kept in `meta` and signed again only
+peer-node MCP sessions that reported themselves, then the agents and workflows they run now, as rows of the same form
+(sessions.py, work.py): an older member reads those as more sessions. Signed like entries, kept in `meta` and signed again only
 when its content changed or it is older than 60 s. Never on the chain, never in the learning file.
 
 Receive check, cheapest first: schema (exchange.valid_status_record); `at` within 15 minutes and at most 2 minutes
@@ -12,7 +13,7 @@ signature verify. The first certificate or signature failure ends that sender's 
 import json
 import time
 
-from . import identity, lock, sessions, store
+from . import identity, lock, sessions, store, work
 from .assistant import RUN_LOCK
 from .crypto import PeerError, cert_fingerprint
 from .exchange import MAX_RECORD, MAX_STATUSES, STATUS_RESERVE, canonical, compact
@@ -182,5 +183,8 @@ def take(app, batches):
 def shown(db, now=None):
     """The members' statuses as the readers show them (age clamped at 0), newest first; untrusted claims."""
     now = time.time() if now is None else now
-    found = [dict(status, age=max(0, int(now) - status['at'])) for status in held(db, now).values()]
+    found = []
+    for status in held(db, now).values():
+        rows, running = work.split(status['sessions'])
+        found.append(dict(status, sessions=rows, work=running, age=max(0, int(now) - status['at'])))
     return sorted(found, key=lambda item: (item['age'], item['name']))

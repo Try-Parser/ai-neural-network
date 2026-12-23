@@ -66,10 +66,11 @@ class OnePageTests(unittest.TestCase):
         self.assertEqual(self.report(key=None, Cookie='peer-chat-key=' + self.key)[0], 401)
         self.assertEqual(self.report()[0], 200)
 
-    def test_the_report_is_the_status_pages_counts_and_changes_nothing(self):
+    def test_the_report_adds_only_what_runs_to_the_status_pages_counts_and_changes_nothing(self):
         now = int(time.time())
         live = {'v': 1, 'kind': 'status', 'name': 'alice', 'at': now, 'busy': True,
-                'sessions': [{'folder': 'secret-folder', 'client': 'secret-client', 'since': now}]}
+                'sessions': [{'folder': 'named-folder', 'client': 'named-client', 'since': now},
+                             {'folder': 'named-folder', 'client': 'agent.named-agent', 'since': now}]}
         with closing(self.bob.open()) as db, store.transaction(db):
             fingerprint = db.execute("SELECT fp FROM certs WHERE name='alice'").fetchone()['fp']
             db.execute('INSERT OR REPLACE INTO statuses(name, at, fp, record) VALUES(?,?,?,?)',
@@ -80,11 +81,19 @@ class OnePageTests(unittest.TestCase):
         for each in (served, direct):   # The age of a live status moves with the clock.
             for member in each['members']:
                 member['live'].pop('age')
-        self.assertEqual(served, direct)
+        shown = served['members'][0]['live']
+        self.assertEqual((shown.pop('sessions'), shown.pop('work'), shown.pop('full')), (
+            [{'folder': 'named-folder', 'client': 'named-client', 'since': now}],
+            [{'kind': 'agent', 'name': 'named-agent', 'folder': 'named-folder', 'since': now}], False))
+        self.assertEqual(served.pop('here'), {'busy': False, 'sessionCount': 0, 'age': 0, 'sessions': [], 'work': [],
+                                              'full': False})
+        self.assertEqual(served, direct)   # Everything else is the report of `status --web`, which has no key.
         self.assertEqual(served['members'][0]['name'], 'alice')
-        self.assertEqual(served['members'][0]['live'], {'busy': True, 'sessionCount': 1})
-        for text in (b'never reach the page', b'PRIVATE', b'"sessions"', b'secret-folder', b'secret-client'):
+        self.assertEqual(shown, {'busy': True, 'sessionCount': 1})
+        for text in (b'never reach the page', b'PRIVATE'):
             self.assertNotIn(text, body)
+        for text in ('named-folder', 'named-client', 'named-agent', '"sessions"', '"work"', '"here"'):
+            self.assertNotIn(text, json.dumps(direct))
         self.assertEqual((self.bob.folder / 'peer.sqlite3').read_bytes(), before)
 
     def test_no_other_site_reads_it_even_with_the_key(self):

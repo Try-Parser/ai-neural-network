@@ -24,6 +24,7 @@ MAX_PEERS = 8
 DEADLINE = 5.0
 PROMPT_DEADLINE = 190.0
 MAX_ANSWER = 64 * 1024
+REFRESH_KEY = 'status_refresh'   # meta: when a process of this machine last started an exchange for the live view.
 UNREACHABLE = 'unreachable'   # Nothing was sent: the chat page may try another member.
 
 
@@ -164,6 +165,29 @@ def ask(node, screen=None, mine=None, deadline_seconds=DEADLINE):
         if batches:   # Every answer's statuses together, newest per name, after all entries are stored.
             statuses.take(node.applier(db, screen), batches)
     return summary
+
+
+def claim_refresh(node, every, contacts=False):
+    """0 when this process may exchange now for the live view (the time is then recorded), else the seconds left: at most
+    one refresh in `every` seconds across this machine's processes. contacts=True also counts every successful contact,
+    inbound ones too (a member's own `at` never decides it)."""
+    def left(stamp):
+        age = time.time() - float(stamp or 0)
+        return every - age if 0 <= age < every else 0
+
+    def last(db):
+        row = db.execute('SELECT value FROM meta WHERE key=?', (REFRESH_KEY,)).fetchone()
+        return row[0] if row else 0
+
+    with closing(node.open()) as db:
+        heard = db.execute('SELECT MAX(last_ok) FROM peers').fetchone()[0] if contacts else 0
+        wait = max(left(heard), left(last(db)))
+        if not wait:
+            with store.transaction(db):   # Read again under the write lock: two processes never both refresh.
+                wait = left(last(db))
+                if not wait:
+                    db.execute('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)', (REFRESH_KEY, str(time.time())))
+    return wait
 
 
 def absorb(node, db, outcome, screen, batches=None):

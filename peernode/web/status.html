@@ -15,7 +15,7 @@
           aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back to chat</a>
         <p class="net-crumb">Peer node</p>
         <h1 id="net-title">Peer network</h1>
-        <p class="net-sub">Read-only counts and identities. Nothing can be changed here; review decisions stay in the terminal.</p>
+        <p class="net-sub">What each machine says it is doing, with counts and identities. Nothing can be changed here.</p>
       </div>
       <div class="net-head-actions">
         <button type="button" id="net-refresh" class="net-button">Refresh</button>
@@ -51,6 +51,17 @@
         <summary>Technical details</summary>
         <dl id="net-machine-facts" class="net-facts"></dl>
       </details>
+    </section>
+
+    <section id="net-running" class="net-card" aria-labelledby="net-running-title">
+      <div class="net-card-head">
+        <h2 id="net-running-title">Running now</h2>
+        <p class="net-hint">Each machine says this about itself.</p>
+      </div>
+      <div id="net-running-list" class="net-runs"></div>
+      <p id="net-running-key" class="net-empty">Open this page from the chat page to see names.</p>
+      <p id="net-running-note" class="net-hint">An assistant shows here only when it uses peer-node. Names of agents and
+        workflows need one setting: see Live view in the README.</p>
     </section>
 
     <section class="net-kpis" aria-label="Summary">

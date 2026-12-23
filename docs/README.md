@@ -106,13 +106,18 @@ MCP client (the same command for every client; no config file is edited for you;
 lines with your paths):
 
 ```
-claude mcp add-json peer-node '{"command": "<python>", "args": ["-I", "-B", "<app>/peernode.py", "mcp"]}'
+claude mcp add-json --scope user peer-node '{"command": "<python>", "args": ["-I", "-B", "<app>/peernode.py", "mcp"]}'
 
 [mcp_servers.peer-node]        # Codex config.toml
 command = "<python>"
 args = ["-I", "-B", "<app>/peernode.py", "mcp"]
 tool_timeout_sec = 200         # ask_machine waits up to 190 s for the other machine's answer
 ```
+
+The printed lines name your data folder (`"--folder", "<folder>"` before `"mcp"`) whenever it is not `~/.peer-node`.
+`--scope user` makes Claude Code start the server in every project, so the live view lists every open assistant, and
+**the name of every project folder you open becomes visible to all members**. Remove an older entry that belongs to one
+project first (`claude mcp remove peer-node` in that project), or that project keeps using it.
 
 Tools:
 
@@ -144,6 +149,48 @@ records ride a line and the first one that fails its check ends the status part 
 kept). Statuses live in `peer.sqlite3` (format 5) for 15 minutes, never on the chain or in the learning file; a
 revocation deletes the revoked machine's status.
 
+#### Running now: agents and workflows by name
+
+The **Running now** card on the chat page's **Network and monitoring** page shows, for this machine and every member,
+the open assistants and the agents and workflows they run now. A row is there while the work runs and gone after; there
+is no history, no progress and no result. The terminal's `status` and `peer_status` show the same; `status --web` has no
+key and shows counts only.
+
+Names of agents and workflows come from Claude Code's own hooks, which you add once. The node never edits your Claude
+Code settings. Paste this sentence into your own Claude Code, followed by the block:
+
+> Add these hooks to my user settings, keep every hook that is there, and show me the change first.
+
+```json
+{
+  "hooks": {
+    "SubagentStart": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
+      "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}"}}]}],
+    "SubagentStop": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
+      "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}"}}]}],
+    "Stop": [{"hooks": [{"type": "mcp_tool", "server": "peer-node", "tool": "report_work", "timeout": 2,
+      "input": {"event": "${hook_event_name}", "id": "${agent_id}", "name": "${agent_type}",
+        "tasks": "${background_tasks}"}}]}]
+  }
+}
+```
+
+Before you add it, know what it does:
+- **Every member sees the names** of your agents and workflows and when they started. A name can hint at a client or a
+  project: your `forbidden_terms` file screens it, and a refused name shows as "Name hidden". Without a readable terms
+  file every name is hidden. A name longer than 27 characters is cut after the check.
+- Task descriptions and shell commands reach only the peer-node process on this computer, which never reads, stores,
+  logs or sends them. Prompts, answers, titles, full paths and the ids of agents and sessions never leave either.
+- A hook can hold the start or the end of an agent for up to 2 seconds while the server is busy (an `ask_machine` call
+  that waits for its answer). It can never stop or steer an agent.
+- While your assistant works, this machine contacts the network at most every 2 minutes, and every 10 minutes while an
+  agent or workflow runs. With nothing running it contacts no one.
+
+Removing the block turns it off. Restart open Claude Code sessions after adding or removing it. Limits: a change can
+reach other machines up to 2 minutes late; an agent you interrupt stays listed until that session's next finished turn;
+members on an older version count these rows as sessions; other assistants show as open, without agent names; a hook of
+a project or plugin, or an assistant with a shell, can add names (screened, at most 20) to this machine's list.
+
 ## Listening (optional; a few listeners are enough)
 
 - `local`: `share --mode local --host <private address> --port <port>`. Private addresses only.
@@ -174,8 +221,9 @@ Ctrl+C: this machine (sharing, listener, own head, network fingerprint, forbidde
 certificate fingerprint and serial, registration date, address, state, last exchange, head, received today/total,
 hidden), revoked certificates, waiting counts and listener usage for 48 hours. Loopback only, exact Host and Origin
 checks, read-only, counts only, no form, refreshed on open and on Refresh. Each member also shows its live status:
-busy or idle, its session count and the status age; the terminal `status` adds each session's folder, client and
-start, and the web page never shows folder or client names.
+busy or idle, its session count and the status age. The terminal `status` adds each session's folder, client and start
+and the running agents and workflows, this machine's own included. `status --web` has no key, so it never shows those
+names; the same page behind the chat page's key does (Running now, above).
 
 The web page also draws a network map with this machine in the centre. A line is one of this machine's own links: thick
 for a direct exchange in the last 15 minutes, thin for an older one, dashed for a member known only through others. The
@@ -186,7 +234,8 @@ says so, and the table lists them.
 The chat page (next section) has the same page: **Network and monitoring** in its sidebar opens it in a new tab at
 `/network` on the chat page's own address, so `chat` is the only command to start. `status --web` stays for servers
 without a chat page. At `/network` the report needs the chat page's key, which the link carries after `#k=` and the page
-takes out of the address bar; a tab left from an earlier `chat` says to open it from the chat page again.
+takes out of the address bar; a tab left from an earlier `chat` says to open it from the chat page again. There a press
+of **Refresh** also asks the other machines first, at most once in 15 seconds; opening the page asks no one.
 
 ## Chat page and delegated prompts
 

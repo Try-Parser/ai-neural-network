@@ -14,13 +14,15 @@ import sqlite3
 import sys
 import threading
 
-from . import api_wire, browser, connector, identity, node as nodes, providers, setup, status, store
+from . import api_wire, browser, client, connector, identity, node as nodes, providers, setup, status, store
 from .crypto import PeerError, cert_fingerprint, csr_fingerprint, member_name
+from .screen import Screen
 from .service import Service
 
 PASSPHRASE_REFUSED = 'The passphrase is typed only in the terminal; no page field or route takes it. Nothing was changed.'
 SECRET_WORDS = ('passphrase', 'password', 'secret')
 FAILED = 'The change could not be finished (a file or the store could not be read or written); nothing more was done.'
+PRESSED = 15   # Seconds: a press of Refresh this soon after this machine's last refresh sends nothing again.
 WRITES = threading.Lock()   # One settings change at a time on this page (the terminal can still race it: R74).
 READ_FAILED = 'Settings could not be read: a file in the peer folder or its store is unreadable.'
 # The shared setup texts name design codes, flags and command names for the terminal; the page says it plainly.
@@ -157,7 +159,26 @@ def _revoke(folder, body):
     return setup.revoke_preview(folder, body.get('name'), body.get('afterSeq'))
 
 
+def _refresh(folder, body):
+    """Refresh on the monitoring page: one exchange, then the page reads the report. {contacted, offline}, with recent when
+    this machine itself refreshed under 15 s ago; {} in no network, where there is no one to ask."""
+    try:
+        member = nodes.Node(folder)
+        if not member.joined:
+            return {}
+        if client.claim_refresh(member, PRESSED):
+            return {'contacted': [], 'offline': [], 'recent': True}
+        answer = client.ask(member, Screen(member.config))
+    except identity.NotInitialized:
+        return {}
+    except (PeerError, OSError, ValueError, sqlite3.Error, store.StoreError):
+        return {'contacted': [], 'offline': []}
+    return {'contacted': answer['contacted'], 'offline': answer['offline']}
+
+
+REFRESH = '/api/settings/refresh'
 ROUTES = {
+    REFRESH: (set(), _refresh),
     '/api/settings/init': ({'name'}, _init),
     '/api/settings/assistant': ({'kind', 'confirm'}, _assistant),
     '/api/settings/accept': ({'state', 'daily', 'confirm'}, _accept),
@@ -177,6 +198,8 @@ def post(folder, path, body):
         return 400, {'error': PASSPHRASE_REFUSED}
     if set(body) - allowed:
         return 400, {'error': 'The page sent a field this action does not take; reload the page.'}
+    if path == REFRESH:   # Changes no setting, and an exchange can take seconds: it never holds up a settings change.
+        return 200, run(Path(folder), body)
     if not WRITES.acquire(blocking=False):
         return 409, {'error': 'Another settings change is still running; try again when it ends.'}
     try:

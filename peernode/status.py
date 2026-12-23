@@ -1,9 +1,10 @@
 """The read-only status report shared by `status`, `status --web` and the peer_status tool.
 
-Counts and identities only: never lesson text, prompt or answer text, keys, passphrases or stranger addresses; the
-store is opened read-only. Members' live statuses (section 19) come in three forms: `detail` (terminal: busy, every
-session's folder, client and start, age), `counts` (status page: busy, session count and age only) and None
-(peer_status, which returns the statuses inside untrusted_peer_data instead).
+Counts, identities and what each machine says it is doing: never lesson text, prompt or answer text, keys, passphrases or
+stranger addresses; the store is opened read-only. Live statuses (section 19) come in three forms: `detail` (terminal and
+the pages behind the chat page's key: busy, every session's folder, client and start, every running agent and workflow
+by name, age; this machine's own under `here`), `counts` (`status --web`, which has no key: busy, session count and age
+only) and None (peer_status, which returns the statuses inside untrusted_peer_data instead).
 """
 from contextlib import closing
 import json
@@ -12,8 +13,10 @@ from pathlib import Path
 import sqlite3
 import time
 
-from . import identity, providers, statuses, store
+from . import identity, lock, providers, sessions, statuses, store, work
+from .assistant import RUN_LOCK
 from .crypto import NETWORK
+from .exchange import MAX_SESSIONS
 from .screen import load_terms
 
 
@@ -89,10 +92,23 @@ def _live(status, live, now):
         return {}
     if status is None:
         return {'live': None}
-    part = {'busy': status['busy'], 'sessionCount': len(status['sessions']), 'age': max(0, int(now) - status['at'])}
+    return {'live': _doing(status['busy'], status['sessions'], max(0, int(now) - status['at']), live)}
+
+
+def _doing(busy, rows, age, live):
+    """Sessions are counted without the agent and workflow rows; `full` says the list may have been cut."""
+    open_now, running = work.split(rows)
+    part = {'busy': busy, 'sessionCount': len(open_now), 'age': age}
     if live == 'detail':
-        part['sessions'] = status['sessions']
-    return {'live': part}
+        part.update(sessions=open_now, work=running, full=len(rows) >= MAX_SESSIONS)
+    return part
+
+
+def _here(folder, now, live):
+    """What runs on this machine, in a network or not; names, so only in the detailed report."""
+    if live != 'detail':
+        return {}
+    return {'here': _doing(lock.is_held(folder / RUN_LOCK), sessions.listed(folder, now), 0, live)}
 
 
 def report(folder, now=None, live='counts'):
@@ -102,10 +118,10 @@ def report(folder, now=None, live='counts'):
     path = folder / 'peer.sqlite3'
     if config is None or not path.is_file():
         joined = (folder / identity.NODE_CRT).is_file()   # In a network, but its state cannot be read: never "not joined".
-        return {'configured': False, **({'joined': True} if joined else {})}
+        return {'configured': False, **({'joined': True} if joined else {}), **_here(folder, now, live)}
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)) as db:
         db.row_factory = sqlite3.Row
-        return _report(db, folder, config, now, live)
+        return {**_report(db, folder, config, now, live), **_here(folder, now, live)}
 
 
 def _report(db, folder, config, now, live='counts'):
@@ -183,6 +199,7 @@ def as_text(report):
              + machine['listen']) if machine['sharing'] else 'no', 'running' if machine['serveRunning'] else 'stopped'),
              'Own head %d  network chain head %d  forbidden terms: %s' % (machine['ownHead'], report['networkChainHead'],
                                                                       'not set' if terms is None else '%d terms' % terms),
+             *(['Now: ' + _live_text(report['here'])] if 'here' in report else []),
              'Network fingerprint %s' % (machine['networkFingerprint'] or 'unknown'),
              'Waiting for review: %d incoming, %d outgoing' % (waiting['incoming'], waiting['outgoing']),
              'Assistant %s  accept prompts: %s (daily cap %d)  offer: %s  served today: %d' % (
@@ -209,8 +226,14 @@ def _live_text(live):
         return 'no status in the last 15 minutes'
     text = '%s, %d session%s, as of %ds ago' % ('busy' if live['busy'] else 'idle', live['sessionCount'],
                                                '' if live['sessionCount'] == 1 else 's', live['age'])
-    return text + ''.join('\n      session %s (%s) since %s' % (row['folder'], row['client'], time.strftime(
-        '%Y-%m-%d %H:%M', time.localtime(row['since']))) for row in live.get('sessions', []))
+    lines = ['session %s (%s) since %s' % (row['folder'], row['client'], _clock(row['since'])) for row in live.get('sessions', [])]
+    lines += ['running %s %s in %s since %s' % (row['kind'], row['name'], row['folder'], _clock(row['since']))
+              for row in live.get('work', [])]
+    return '\n      '.join([text, *lines, *(['there may be more'] if live.get('full') else [])])
+
+
+def _clock(seconds):
+    return time.strftime('%Y-%m-%d %H:%M', time.localtime(seconds))
 
 
 def _offer_text(offer):
