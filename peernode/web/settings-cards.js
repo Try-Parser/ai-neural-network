@@ -78,8 +78,8 @@ function connectCard(m, connect) {   // Also for a machine set up long ago: `ini
   const node = fold('set-connect', 'Connect your assistant', help('Other people in your network will see the names of your '
     + 'project folders, agents and workflows.'), steps(
     connect.command ? ['Connect Claude Code: copy this command.', copyBlock(COMMAND(m), connect.command, 'set-connect-cmd'),
-      help(PASTE(m)), help('If it says that peer-node already exists, run this first, then the command above again: '
-        + connect.remove)]
+      help(PASTE(m)), help('If it says that peer-node already exists, run this one first, then the one above again.'),
+      copyBlock('Command that removes the earlier entry', connect.remove, 'set-connect-old')]
       : ['Connect Claude Code.', help('The command cannot be copied safely from this install. The guide (docs/README.md) shows it.')],
     ['To show the names of agents and workflows, paste this sentence into Claude Code.',
       copyBlock('Sentence', connect.sentence, 'set-connect-say')],
@@ -88,9 +88,9 @@ function connectCard(m, connect) {   // Also for a machine set up long ago: `ini
       + 'under this machine.')]),
   fold('set-connect-more', 'Use Codex or another app', copyBlock('Lines for the app', connect.lines.join('\n'),
     'set-connect-lines')));
-  node.firstChild.replaceChildren(el('span', {}, el('span', {className: 'set-pick-title', text: 'Connect your assistant'}),
-    el('span', {className: 'set-help', text: 'So that it can use the network, and shows on the monitoring page.'})));
-  return el('section', {id: 'set-link', className: 'set-card', 'aria-label': 'Connect your assistant'}, node);
+  node.firstChild.replaceChildren(el('div', {}, el('h2', {id: 'set-link-title', text: 'Connect your assistant'}),
+    help('So that it can use the network, and shows on the monitoring page.')));
+  return el('section', {id: 'set-link', className: 'set-card', 'aria-labelledby': 'set-link-title'}, node);
 }
 
 // Network, before joining ------------------------------------------------------------------------------------------

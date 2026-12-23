@@ -261,7 +261,8 @@ textarea::placeholder{color:var(--muted);opacity:1}
 .set-pick>summary{width:auto;padding:10px 14px;border-radius:12px}
 .set-pick>summary:hover{background:var(--hover)}
 .set-pick-title{display:block}
-.set-pick .set-help{font-weight:400}
+.set-fold>summary .set-help{font-weight:400}
+#set-link>.set-fold{margin-top:0}
 .set-pick>.set-fold-body{padding:0 16px 16px}
 .set-steps{margin:8px 0 0;padding-left:26px}
 .set-steps>li{padding-left:4px}
