@@ -76,16 +76,16 @@ h1{margin-top:4px;font-size:24px;line-height:1.25;font-weight:600}
 
 /* Running now: one block per machine; also shown while this machine is in no network. */
 main.net.is-alone>#net-running{display:block}
-.net-runs{display:grid;gap:16px}
-.net-run+.net-run{padding-top:16px;border-top:1px solid var(--line)}
-.net-run-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px}
+.net-runs{display:grid;gap:24px}
+.net-run+.net-run{padding-top:24px;border-top:1px solid var(--line)}
+.net-run-head{margin-bottom:4px;font-size:14px;color:var(--muted)}
 h3{margin:0;font-size:16px;line-height:1.4;font-weight:600;overflow-wrap:anywhere}
 .net-run-rows{list-style:none;padding:0;font-size:14px}
 .net-run-rows li{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) minmax(0,2fr);gap:2px 16px;padding:8px 0}
 .net-run-rows li+li{border-top:1px solid var(--line)}
 .net-run-rows span{min-width:0;overflow-wrap:anywhere}
 .net-run-name{font-weight:600}
-#net-running-note{margin-top:16px}
+#net-running-note{margin-top:24px}
 
 /* KPI row */
 .net-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}

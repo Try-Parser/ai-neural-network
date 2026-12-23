@@ -97,13 +97,33 @@
 
   function clock(seconds) {   // The time today, with the day before that.
     const when = new Date(seconds * 1000);
-    const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const time = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     return when.toDateString() === new Date().toDateString() ? time :
       when.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
   }
 
+  // Names Claude Code and the clients give themselves, as an owner says them; any other name stays as it was reported.
+  const WORDS = new Map([["workflow-subagent", "Workflow helper"], ["general-purpose", "General helper"],
+    ["claude-code", "Claude Code"], ["codex", "Codex"]]);
+  const said = (name) => name === "-" ? "Name hidden" : WORDS.get(name) || name;
+
   function place(folder) {
-    return folder === "~" ? "home folder" : folder === "-" ? "project name hidden" : "project " + folder;
+    return folder === "~" ? "in the home folder" : folder === "-" ? "project name hidden" : "in " + folder;
+  }
+
+  function counted(count, word) {
+    return number.format(count) + " " + word + (count === 1 ? "" : "s");
+  }
+
+  function merged(items, keys) {   // One row for the items that read the same, with the first start of them all.
+    const rows = new Map();
+    for (const item of items) {
+      const key = JSON.stringify(keys.map((name) => item[name]));
+      const row = rows.get(key);
+      if (!row) rows.set(key, { ...item, count: 1 });
+      else Object.assign(row, { count: row.count + 1, since: Math.min(row.since, item.since) });
+    }
+    return rows.values();
   }
 
   function runRow(name, kind, item, state) {
@@ -112,46 +132,63 @@
     title.append(element("span", "net-run-name", name), element("span", "net-quiet", " (" + kind + ")"));
     const word = element("span");
     word.append(state);
-    row.append(title, element("span", "net-quiet", place(item.folder) + " · started " + clock(item.since)), word);
+    row.append(title, element("span", "net-quiet", place(item.folder) + " · " + (item.count > 1 ? "first started " : "started ") +
+      clock(item.since)), word);
     return row;
+  }
+
+  function totals(own, live) {   // "16 agents and 1 workflow running · 3 assistants open"; "" when there is nothing.
+    const of = (kind) => live.work.filter((item) => item.kind === kind).length;
+    const work = [[of("agent"), "agent"], [of("workflow"), "workflow"]].filter(([count]) => count)
+      .map(([count, word]) => counted(count, word)).join(" and ");
+    const open = live.sessions.length ? counted(live.sessions.length, "assistant") + " open" + (own ? "" : " then") : "";
+    const words = [work && work + " running" + (own ? "" : " then"), open].filter(Boolean).join(" · ");
+    return words && live.full ? "at least " + words : words;   // Assistants are sent first: with work they are all there.
   }
 
   function runBlock(name, own, live) {
     const block = element("div", "net-run");
-    const head = element("div", "net-run-head");
     const title = element("h3", "", name || "This machine");
     if (own && name) title.append(element("span", "net-quiet", " (this machine)"));
-    head.append(title);
-    block.append(head);
+    block.append(title);
     if (!live) {
-      head.append(element("p", "net-hint", "No news in the last 15 minutes."));
+      block.append(element("p", "net-run-head", "No news in the last 15 minutes."));
       return block;
     }
-    const heard = live.age < 5 ? "a moment ago" : ago(Date.now() / 1000 - live.age);
-    if (!own) head.append(element("p", "net-hint", "As of " + heard));
-    const state = (word) => own ? stateBadge("ok", { ok: word }) :
-      element("span", "net-quiet", word + " when last heard, " + heard);
+    const heard = Date.now() / 1000 - live.age;
+    const head = [own ? "" : "Last news at " + clock(heard) + " (" + (live.age < 5 ? "a moment ago" : ago(heard)) + ")",
+      totals(own, live)].filter(Boolean).join(" · ");
+    if (head) block.append(element("p", "net-run-head", head.charAt(0).toUpperCase() + head.slice(1)));
     const rows = element("ul", "net-run-rows");
-    for (const item of live.work) {
-      rows.append(runRow(item.name === "-" ? "Name hidden" : item.name, item.kind, item, state("Running")));
+    for (const item of merged(live.work, ["kind", "name", "folder"])) {
+      rows.append(runRow(said(item.name), item.count > 1 ? counted(item.count, item.kind) : item.kind, item,
+        own ? stateBadge("ok", { ok: "Running" }) : element("span", "net-quiet", "Was running")));
     }
-    for (const item of live.sessions) {
-      rows.append(runRow("Assistant", item.client === "-" ? "name hidden" : item.client, item, state("Open")));
+    for (const item of merged(live.sessions, ["client", "folder"])) {
+      rows.append(runRow("Assistant", (item.client === "-" ? "name hidden" : said(item.client)) +
+        (item.count > 1 ? ", " + item.count + " open" : ""), item, element("span", "net-quiet", own ? "Open" : "Was open")));
     }
     if (rows.children.length) block.append(rows);
-    const words = !live.sessions.length && !live.work.length ? "No assistant that uses peer-node " + (own ? "is" : "was") + " open." :
-      !live.work.length ? "No agent or workflow reported." : live.full ? "There may be more." : "";
-    if (words) block.append(element("p", "net-hint", words + (words.startsWith("No agent") && live.full ? " There may be more." : "")));
+    const say = (words) => block.append(element("p", "net-hint", words));
+    if (!live.sessions.length && !live.work.length) say(own ? "No connected assistant is open." : "No connected assistant was open.");
+    else if (!live.work.length) {
+      say("No agent or workflow is shown. " + (own ? "Either none is running, or names are not set up on this machine."
+                                                  : "Either none was running, or names are not set up there."));
+    }
+    if (live.full) say("Only the first 20 are listed; there may be more.");
     return block;
   }
 
   function running(report) {   // One block per machine name: a renewed certificate gives a member two table rows.
+    const self = report.machine || {};
     $("net-running-key").hidden = HOSTED;
-    $("net-running-note").hidden = !HOSTED;
+    for (const id of ["net-running-hint", "net-running-note"]) $(id).hidden = !HOSTED;
+    $("net-running-each").hidden = !self.joined;   // In no network there is only this one.
+    $("net-running-terms").hidden = self.forbiddenTerms !== null;   // Undefined before init: nothing can be named yet.
     const list = $("net-running-list");
     list.replaceChildren();
     if (!HOSTED) return;
-    list.append(runBlock((report.machine || {}).name, true, report.here));
+    list.append(runBlock(self.name, true, report.here));
     const seen = new Set();
     for (const member of report.members || []) {
       if (member.state === "revoked" || seen.has(member.name)) continue;
@@ -282,7 +319,7 @@
     $("net-alone").hidden = !alone;
     document.querySelector("main").classList.toggle("is-unread", unread);
     if (unread) throw new Error("report not readable");   // load() says so.
-    $("net-status").textContent = note || "Updated " + new Date().toLocaleTimeString() + ".";
+    $("net-status").textContent = note || "Updated at " + clock(Date.now() / 1000) + ".";
     $("net-running").hidden = alone && !HOSTED;   // Without the key it could only name another page.
     running(report);
     if (alone) return;
@@ -314,15 +351,25 @@
     if (locked) $("net-status").textContent = "No valid key.";
   }
 
+  let checked = { at: 0, words: "" };   // This page's last check; another process may have made the newest one.
+
   async function ask(headers) {   // One exchange with the other machines; what to say about it.
     $("net-status").textContent = "Asking the other machines…";
     const response = await fetch("/api/settings/refresh", { method: "POST", cache: "no-store", body: "{}",
       headers: { ...headers, "Content-Type": "application/json" } });
-    if (!response.ok) return "";   // Without a valid key the report says so next.
+    const now = Date.now();
+    if (response.status === 401) return "";   // Without a valid key the report says so next.
+    if (!response.ok) return "Updated at " + clock(now / 1000) + ". The other machines could not be asked; try again.";
     const answer = await response.json();
     if (!answer.contacted) return "";   // In no network: nothing to say about others.
-    if (answer.recent) return "Checked a moment ago.";
-    return answer.contacted.length ? "Checked now." : "No other machine could be reached; this is what was last heard.";
+    if (answer.recent) {
+      return "Already checked less than 15 seconds ago." + (now - checked.at < 15000 ? " " + checked.words : "");
+    }
+    const reached = answer.contacted.length, all = reached + answer.offline.length;
+    checked = { at: now, words: !reached ? "No other machine answered; this is the last news from them."
+      : reached === all ? "All machines asked have answered."
+      : number.format(reached) + " of " + number.format(all) + " machines answered." };
+    return "Checked at " + clock(now / 1000) + ". " + checked.words;
   }
 
   async function load(event) {

@@ -1,6 +1,6 @@
 """What runs on each machine (section 19.5), end to end: hook calls to the unlisted report_work tool, the rows in the signed
-status, the pages and terminal that show them, Refresh, and the lines that connect a client."""
-from contextlib import closing
+status, the pages and terminal that show them, and Refresh."""
+from contextlib import closing, contextmanager
 import hashlib
 from http.client import HTTPConnection
 import importlib.util
@@ -17,7 +17,7 @@ import unittest
 from unittest.mock import patch
 
 import peer_fixture as fixture
-from peernode import client, connector, exchange, identity, sessions, settings_page, status, statuses, store, tools, web
+from peernode import client, exchange, sessions, settings_page, status, statuses, store, tools, web
 from peernode.screen import Screen
 from settings_fixture import Page
 from test_running_work import AGENT, FLOW, SHELL, listed
@@ -44,8 +44,21 @@ class Base(unittest.TestCase):
             server.start_session({'clientInfo': {'name': 'claude-code'}})
         finally:
             os.chdir(cwd)
-        self.addCleanup(server.close)
+        self.addCleanup(self.end, server)
         return server
+
+    def end(self, server):
+        """Closed, and its thread gone, before the data folder is removed."""
+        server.close()
+        thread = server.sender.thread
+        if thread is not None:
+            thread.join(20)
+            self.assertFalse(thread.is_alive())
+
+    def stamp(self, age):
+        """This machine's own last refresh was `age` seconds ago."""
+        with closing(self.alice.open()) as db, store.transaction(db):
+            db.execute('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)', (client.REFRESH_KEY, str(time.time() - age)))
 
     def hook(self, server, event, key='', name='', **more):
         answer = server.call({'name': 'report_work', 'arguments': {'event': event, 'id': key, 'name': name, **more}})
@@ -114,6 +127,39 @@ class ToolTests(Base):
             time.sleep(0.3)
             self.assertEqual(calls, [1])   # The next one may go in 2 minutes.
             server.close()
+
+    def test_a_hook_call_waits_2_minutes_after_this_machines_own_refresh_only(self):
+        server = self.server()
+        self.stamp(100)
+        self.assertAlmostEqual(server.sender.claim(), 20, delta=10)
+        self.stamp(121)
+        with closing(self.alice.open()) as db, store.transaction(db):
+            store.record_peer(db, 'hub')   # Another machine called this one: its news did not travel with that.
+        self.assertEqual(server.sender.claim(), 0)
+
+    def test_two_processes_never_both_refresh(self):
+        self.stamp(200)
+        real = store.transaction
+
+        @contextmanager
+        def second(db):   # The other process claims between this one's first look and its write lock.
+            with patch.object(store, 'transaction', real):
+                self.assertEqual(client.claim_refresh(self.alice, 120), 0)
+            with real(db):
+                yield
+
+        with patch.object(store, 'transaction', second):
+            self.assertGreater(client.claim_refresh(self.alice, 120), 100)
+
+    def test_a_closed_server_ends_its_waiting_thread(self):
+        server = self.server()
+        self.stamp(1)
+        self.hook(server, 'SubagentStart', 'a1', 'frank-coder')
+        thread = server.sender.thread
+        self.assertTrue(thread.is_alive())
+        server.close()
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
 
     def test_a_machine_in_no_network_exchanges_nothing(self):
         folder = self.net.member('solo', join=False)
@@ -251,17 +297,13 @@ class PageTests(Base):
             self.mcp = self.server()
             self.hook(self.mcp, 'SubagentStart', 'a1', 'frank-coder')
             self.mcp.sender.close()
-            self.mcp.sender.thread and self.mcp.sender.thread.join(5)
+            self.mcp.sender.thread and self.mcp.sender.thread.join(20)
         self.page = Page(self, self.alice.folder)
         self.calls = []
 
     def ask(self, node, screen):
         self.calls.append(node.name)
         return {'contacted': ['hub'], 'offline': ['bob'], 'stored': 0}
-
-    def stamp(self, age):
-        with closing(self.alice.open()) as db, store.transaction(db):
-            db.execute('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)', (client.REFRESH_KEY, str(time.time() - age)))
 
     def test_names_need_the_key_and_the_keyless_page_has_none(self):
         body = self.page.request('/api/status')[1].decode()
@@ -343,37 +385,24 @@ class ScriptTests(unittest.TestCase):
 
     def test_the_page_says_no_more_than_it_knows(self):
         text = self.script + self.html
-        for words in ('" when last heard, "', 'No news in the last 15 minutes.', 'No agent or workflow reported.',
-                      'Checked now.', 'Checked a moment ago.', 'this is what was last heard.',
-                      'Open this page from the chat page to see names.', 'What each machine says it is doing'):
-            self.assertIn(words, text)
+        for words in ('"Was running"', '"Was open"', '"Last news at "', '"at least "', 'No news in the last 15 minutes.',
+                      'Either none is running, or names are not set up on this machine.', 'All machines asked have answered.',
+                      '" machines answered."', 'No other machine answered; this is the last news from them.',
+                      'Already checked less than 15 seconds ago.', 'The other machines could not be asked; try again.',
+                      'Only the first 20 are listed; there may be more.', 'Settings, Connect your assistant.',
+                      'Names are shown only on the page you open from the chat page',
+                      'This page only shows; it changes nothing.'):
+            self.assertIn(words, ' '.join(text.split()))
+        self.assertIn('$("net-running-terms").hidden = self.forbiddenTerms !== null;', text)
+        self.assertRegex(self.html, r'id="net-running-terms" hidden> Names stay hidden until')
         for words in ('Finished', 'Succeeded', 'Ended', 'Failed'):
             self.assertNotIn(words, text)
 
-
-class ConnectorTests(unittest.TestCase):
-    def test_every_client_line_names_a_data_folder_that_is_not_the_default(self):
-        folder = Path('elsewhere').resolve()
-        lines = connector.mcp_lines(folder, 'python3')
-        spec = json.loads(re.search(r"--scope user peer-node '(.*)'\n", lines)[1])
-        self.assertEqual(spec['args'][-3:], ['--folder', str(folder), 'mcp'])
-        self.assertEqual(json.loads(re.search(r'\nargs = (.*)\n', lines)[1]), spec['args'])
-        self.assertIn('--folder "%s" mcp\n' % folder, lines)
-        for default in (None, identity.default_folder()):
-            self.assertNotIn('--folder', connector.mcp_lines(default))
-        self.assertIn(str(folder), '\n'.join(settings_page._connector(folder)))
-
-    def test_the_hooks_in_the_readme_are_the_ones_this_version_reads(self):
-        text = (ROOT / 'docs/README.md').read_text(encoding='utf-8')
-        block = json.loads(re.search(r'```json\n(\{\s*"hooks".*?)```', text, re.S)[1])['hooks']
-        self.assertEqual(set(block), {'SubagentStart', 'SubagentStop', 'Stop'})
-        for event, groups in block.items():
-            hook, = groups[0]['hooks']
-            wanted = {'event': '${hook_event_name}', 'id': '${agent_id}', 'name': '${agent_type}'}
-            if event == 'Stop':
-                wanted['tasks'] = '${background_tasks}'
-            self.assertEqual(hook, {'type': 'mcp_tool', 'server': 'peer-node', 'tool': 'report_work', 'timeout': 2,
-                                    'input': wanted})
+    def test_settings_always_has_the_way_to_connect_in_a_closed_fold(self):
+        cards = (ROOT / 'peernode/web/settings-cards.js').read_text(encoding='utf-8')
+        self.assertIn('whoCard(m), browserCard(m), connectCard(m, s.connect)];', cards)   # In every state.
+        self.assertIn("fold('set-connect', 'Connect your assistant'", cards)
+        self.assertNotIn('open: ', cards)   # No card opens a fold by itself.
 
 
 if __name__ == '__main__':

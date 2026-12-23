@@ -15,7 +15,7 @@
           aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back to chat</a>
         <p class="net-crumb">Peer node</p>
         <h1 id="net-title">Peer network</h1>
-        <p class="net-sub">What each machine says it is doing, with counts and identities. Nothing can be changed here.</p>
+        <p class="net-sub">See what is running on each machine. This page only shows; it changes nothing.</p>
       </div>
       <div class="net-head-actions">
         <button type="button" id="net-refresh" class="net-button">Refresh</button>
@@ -56,12 +56,15 @@
     <section id="net-running" class="net-card" aria-labelledby="net-running-title">
       <div class="net-card-head">
         <h2 id="net-running-title">Running now</h2>
-        <p class="net-hint">Each machine says this about itself.</p>
+        <p id="net-running-hint" class="net-hint">Agents and workflows are jobs an assistant has started.<span
+          id="net-running-each"> Each machine reports its own.</span></p>
       </div>
       <div id="net-running-list" class="net-runs"></div>
-      <p id="net-running-key" class="net-empty">Open this page from the chat page to see names.</p>
-      <p id="net-running-note" class="net-hint">An assistant shows here only when it uses peer-node. Names of agents and
-        workflows need one setting: see Live view in the README.</p>
+      <p id="net-running-key" class="net-empty">Names are shown only on the page you open from the chat page (Network and
+        monitoring).</p>
+      <p id="net-running-note" class="net-hint">Only assistants connected to this network tool are listed. To see the names of
+        agents and workflows, open Settings, Connect your assistant.<span id="net-running-terms" hidden> Names stay hidden until
+        you choose your forbidden words (guide, Member).</span></p>
     </section>
 
     <section class="net-kpis" aria-label="Summary">
