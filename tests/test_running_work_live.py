@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -139,16 +140,15 @@ class ToolTests(Base):
 
     def test_two_processes_never_both_refresh(self):
         self.stamp(200)
-        real = store.transaction
 
         @contextmanager
         def second(db):   # The other process claims between this one's first look and its write lock.
-            with patch.object(store, 'transaction', real):
+            with patch.object(client, 'store', store):
                 self.assertEqual(client.claim_refresh(self.alice, 120), 0)
-            with real(db):
+            with store.transaction(db):
                 yield
 
-        with patch.object(store, 'transaction', second):
+        with patch.object(client, 'store', SimpleNamespace(transaction=second)):   # Not in store: opening it uses one too.
             self.assertGreater(client.claim_refresh(self.alice, 120), 100)
 
     def test_a_closed_server_ends_its_waiting_thread(self):

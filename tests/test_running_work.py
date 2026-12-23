@@ -197,6 +197,15 @@ class SenderTests(unittest.TestCase):
         late.mark()
         self.assertIsNone(late.thread)
 
+    def test_a_close_while_the_thread_claims_ends_it_and_sends_nothing(self):
+        sender = self.sender(running=[True], again=60)
+        sender.claim = lambda: sender.close() or 0
+        sender.mark()
+        thread = sender.thread
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(self.sent, [])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -127,6 +127,8 @@ class Sender:
                     self.ended.wait(left)   # Calls made meanwhile go with the same exchange.
                     continue
                 self.changed.clear()
+                if self.ended.is_set():   # Closed during the claim: clear() may have taken away its wake-up.
+                    return
                 try:
                     self.exchange()
                 except Exception:   # One failed exchange: the next one is made as if it had worked.
