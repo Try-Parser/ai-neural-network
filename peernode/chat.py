@@ -34,10 +34,9 @@ MAX_BODY, MAX_PROMPT, MAX_ANSWER, MAX_CONTEXT = 64 * 1024, 8000, 64 * 1024, 2400
 INIT_FIRST = 'Run init first (Settings).'
 MAX_WIRE = 60 * 1024   # A delegated chat as escaped JSON (é and CJK take 6 bytes), under the host's 64 KiB line.
 CONCURRENT = 4
-FILES = {'/': ('chat.html', 'text/html; charset=utf-8'), '/chat.js': ('chat.js', 'text/javascript; charset=utf-8'),
-         '/chat-render.js': ('chat-render.js', 'text/javascript; charset=utf-8'),
-         '/chat-md.js': ('chat-md.js', 'text/javascript; charset=utf-8'),
-         '/settings.js': ('settings.js', 'text/javascript; charset=utf-8'),
+FILES = {'/': ('chat.html', 'text/html; charset=utf-8'),
+         **{'/' + name: (name, 'text/javascript; charset=utf-8')
+            for name in ('chat.js', 'chat-render.js', 'chat-md.js', 'settings-cards.js', 'settings.js')},
          '/chat.css': ('chat.css', 'text/css; charset=utf-8'),   # The status page, here at /network on the same address:
          **{'/network' if path == '/' else path: entry for path, entry in web.FILES.items()}}
 CUT_NOTE = '\n[The answer was cut at 64 KiB.]'

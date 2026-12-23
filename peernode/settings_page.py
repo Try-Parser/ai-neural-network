@@ -26,16 +26,40 @@ READ_FAILED = 'Settings could not be read: a file in the peer folder or its stor
 # The shared setup texts name design codes, flags and command names for the terminal; the page says it plainly.
 PAGE_WORDS = (
     (re.compile(r' \((?:R\d+(?:, )?)+\)'), ''),
-    (re.compile(r'only a listening machine \(share\)'), 'only a machine that listens'),
-    (re.compile(r'^Run assistant claude first:.*'), 'Choose Claude Code above and press Save assistant.'),
-    (re.compile(r'^Choose an assistant first:.*'), 'Choose an assistant above and press Save assistant.'),
+    (re.compile(r'only a listening machine \(share\) can receive prompts; this one connects outward only\.'),
+     'only a machine that accepts connections can receive prompts; this one does not now.'),
+    (re.compile(r'^Run assistant claude first:.*'), 'Choose Claude Code under Who answers your chats and save it first.'),
+    (re.compile(r'^Choose an assistant first:.*'), 'Choose an assistant under Who answers your chats and save it first.'),
     (re.compile(r' It does not work while Claude Code is in dontAsk mode\.'), ''),
     (re.compile(r'^--daily is 1 to 500\.'), 'The number of prompts a day is 1 to 500.'),
     (re.compile(r'^--after-seq is'), 'Keep its entries up to: enter'),
     (re.compile(r'; serve reads the switch at each prompt\.'), '; the listener reads this at each prompt.'),
-    (re.compile(r'^Seeds: '), 'Machines to contact first: '),
+    (re.compile(r'^Seeds: '), 'Addresses this machine tries first: '),
+    (re.compile(r'^A seed is host:port\.'), 'Type the address and port, for example 203.0.113.7:7700.'),
+    (re.compile(r'^At most 20 seeds;'), 'At most 20 addresses;'),
+    (re.compile(r'^That seed is'), 'That address is'),
+    (re.compile(r'^A member name is'), 'A machine name is'),
+    (re.compile(r'^The request names a different member\.'), 'That request code belongs to a machine with another name.'),
+    (re.compile(r'^The member certificate box'), 'The Machine code box'),
+    (re.compile(r'^The network certificate box'), 'The Network code box'),
+    (re.compile(r'^The request box'), 'The Request code box'),
+    (re.compile(r'^network\.crt does not match the fingerprint.*'),
+     'The Network code and the network check code do not match. Ask for the check code again, by phone or in person.'),
+    (re.compile(r"^The certificate does not belong to this machine's key\."),
+     'That Machine code was made for another machine or key.'),
+    (re.compile(r'^A fingerprint is 64 hexadecimal characters.*'), 'A check code is 64 characters: digits and the letters a to f.'),
+    (re.compile(r'^Assistant: none\..*'), 'No assistant answers here now.'),
+    (re.compile(r'^The listen host is an address or a host name\.'), 'Type the address of this machine.'),
+    (re.compile(r'^The listen host does not resolve\.'), 'The address of this machine was not found; check the typing.'),
+    (re.compile(r'^Listen on a specific address, never'), 'Type one specific address, never'),
+    (re.compile(r'^local mode listens on a private address only.*'),
+     'For the same local network, type the private address of this machine, for example 192.168.1.20.'),
+    (re.compile(r"Members' prompts"), 'Prompts from other machines'),
+    (re.compile(r'One member can'), 'One machine can'),
+    (re.compile(r'every prompt a member sends you'), 'every prompt another machine sends you'),
+    (re.compile(r'^Prompts from members were'), 'Prompts from other machines were'),
     (re.compile(r'; it does not listen \(network init --on-listening-machine would have allowed it\)\.'),
-     ', so it does not listen for other machines.'),
+     ', so other machines cannot connect to it.'),
 )
 
 
@@ -177,8 +201,9 @@ def _text(path):
         return ''
 
 
-def _owner(folder):
-    """The key machine's panel: the network certificate and the issued list with each certificate to copy."""
+def _owner(folder, name, request):
+    """The key machine's panel: the network certificate, the issued list with each certificate to copy, and the command
+    that signs this machine's own request while it is not in its network yet."""
     network = _text(folder / identity.NETWORK_CRT)
     rows = []
     try:
@@ -197,7 +222,13 @@ def _owner(folder):
         fingerprint = cert_fingerprint(network) if network else ''
     except PeerError:
         fingerprint = ''
-    return {'networkCertificate': network, 'networkFingerprint': fingerprint, 'issued': rows}
+    finish = ''
+    if request and member_name(name) and not any(row['name'] == name for row in rows):
+        try:
+            finish = setup.command(folder, 'network', 'register', setup.quoted(folder / identity.NODE_CSR), '--name', name)
+        except PeerError:
+            pass
+    return {'networkCertificate': network, 'networkFingerprint': fingerprint, 'issued': rows, 'finish': finish}
 
 
 def _members(folder):
@@ -232,46 +263,50 @@ def _commands(folder, config, joined):
     return rotate, rejoin
 
 
+# What each choice does and where a chat goes: ABOUT beside the choice. READS (who else may read a chat) and ASKED
+# (prompts from other machines) are about a network: the page shows READS before joining too, as what joining means.
+CHOICES = {
+    'claude': ['Uses the files, commands and permissions you gave it on this computer. What you type goes to the service '
+               'your Claude Code is signed in to.'],
+    'none': ['No assistant answers here. You only get what your network has shared.'],
+}
 ABOUT = {
-    'claude': ('Claude Code answers your chats, with the files, commands and permissions you gave it on this computer. What '
-               'you type goes to the service your Claude Code is signed in to.',
-               'If it cannot answer, another machine in your network may read the chat and answer.',
-               'Prompts from members, if you allow them, can only search shared lessons.'),
-    'none': ('No assistant answers on this machine.',
-             'Another machine in your network may read a chat you send and answer it. If none can, you get what the network '
-             'has shared on the subject.'),
     'damaged': ('The saved model setting is damaged, so chats on this machine get no answer. Choose one below, or set the '
                 'model again with the command.',),
-    'hosted': ('Answers come from %(label)s. It can search shared lessons and see the network; it cannot use files, commands '
-               'or your browser.',
-               'Each chat goes to %(host)s, with what it looks up in your network, and that service may charge you for it. If '
-               'it cannot answer, another machine in your network may read the chat and answer.',
-               'Prompts from members, if you allow them, go to %(host)s too, at your cost. They can only search shared '
-               'lessons.'),
-    'local': ('Answers come from %(label)s, a model server on this computer. It can search shared lessons and see the '
-              'network; it cannot use files, commands or your browser.',
+    'hosted': ('It can search shared lessons and see the network; it cannot use files, commands or your browser.',
+               'Each chat goes to %(host)s, with what it looks up in your network, and that service may charge you for it.'),
+    'local': ('A model server on this computer. It can search shared lessons and see the network; it cannot use files, '
+              'commands or your browser.',
               'With a model that runs on this computer, your own chats never leave it. If the model does not answer, the '
               'chat fails; it is not sent to another machine.',
               'Some model servers can also pass a chat on to an online model. This page cannot see that, so choose a model '
-              'that runs here.',
-              'Prompts from members, if you allow them, are answered here too. They can only search shared lessons.'),
+              'that runs here.'),
 }
+MAY_READ = 'In a network, another machine may read a chat that this one cannot answer, and answer it.'
+READS = {'claude': MAY_READ, 'hosted': MAY_READ, 'local': '', 'damaged': '',
+         'none': 'In a network, another machine may read a chat you send and answer it. If none can, you get what the '
+                 'network has shared on the subject.'}
+ASKED = {'claude': 'They can only search shared lessons here.', 'none': '', 'damaged': '',
+         'hosted': 'They go to %(host)s too, at your cost. They can only search shared lessons.',
+         'local': 'They are answered on this computer too. They can only search shared lessons.'}
 
 
 def _answers(folder, config):
-    """Who answers now, what it can do and where a chat goes, in words, and the command that sets a model server."""
-    provider = api_wire.provider(config.get('assistant'))
+    """Who answers now, what each choice does and where a chat goes, in words, and the command that sets a model."""
+    provider, choices = api_wire.provider(config.get('assistant')), dict(CHOICES)
     if provider:
-        kind, about = 'api', ABOUT['local' if providers.stays_here(config) else 'hosted']
-        about = [line % {'label': providers.label(config), 'host': api_wire.shown_host(provider['address'])}
-                 for line in about]
-        return {'assistant': kind, 'assistantLabel': providers.label(config), 'about': about, 'apiCommand': ''}
-    kind = 'damaged' if providers.damaged(config) else providers.kind(config)
-    try:
-        command = setup.command(folder, 'assistant', 'api', '--url', 'ADDRESS', '--model', 'MODEL')
-    except PeerError:
-        command = ''
-    return {'assistant': kind, 'assistantLabel': '', 'about': list(ABOUT[kind]), 'apiCommand': command}
+        case, command = 'local' if providers.stays_here(config) else 'hosted', ''
+        words = {'host': api_wire.shown_host(provider['address'])}
+        choices['api'] = [line % words for line in ABOUT[case]]
+    else:
+        case, words = 'damaged' if providers.damaged(config) else providers.kind(config), {}
+        try:
+            command = setup.command(folder, 'assistant', 'api', '--url', 'ADDRESS', '--model', 'MODEL')
+        except PeerError:
+            command = ''
+    return {'assistant': 'api' if provider else case, 'assistantLabel': providers.label(config) if provider else '',
+            'choices': choices, 'damaged': ABOUT['damaged'][0] if case == 'damaged' else '', 'apiCommand': command,
+            'reads': READS[case] % words, 'asked': ASKED[case] % words}
 
 
 def state(folder):
@@ -304,5 +339,5 @@ def state(folder):
             create = setup.create_command(folder)
         except PeerError:
             create = ''
-    return {'machine': machine, 'owner': _owner(folder) if owner else None, 'create': create,
+    return {'machine': machine, 'owner': _owner(folder, machine['name'], request) if owner else None, 'create': create,
             'members': _members(folder)}

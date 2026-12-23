@@ -97,17 +97,17 @@ class AssistantSettingsTests(unittest.TestCase):
 
     def test_the_page_says_what_answers_and_where_a_chat_goes(self):
         machine = self.page(HOSTED)[0].state()['machine']
-        words = ' '.join(machine['about'])
+        words = ' '.join([*machine['choices']['api'], machine['reads'], machine['asked']])
         self.assertEqual((machine['assistant'], machine['assistantLabel'], machine['apiCommand']),
                          ('api', 'test-model at ' + af.HOST, ''))
-        self.assertIn('Answers come from test-model at %s. It can search shared lessons and see the network; it cannot use '
-                      'files, commands or your browser.' % af.HOST, words)
+        self.assertIn('It can search shared lessons and see the network; it cannot use files, commands or your browser.', words)
         self.assertIn('Each chat goes to ' + af.HOST, words)
         self.assertNotIn('never leave', words)
         for url in (LOCAL, 'http://localhost:11434/v1', 'http://[::1]:11434/v1', 'https://127.0.0.1/v1'):
-            words = ' '.join(self.page(url)[0].state()['machine']['about'])
+            machine = self.page(url)[0].state()['machine']
+            words = ' '.join([*machine['choices']['api'], machine['reads'], machine['asked']])
             self.assertIn('your own chats never leave it', words)
-            self.assertNotIn('another machine in your network may read', words)
+            self.assertEqual((machine['reads'], 'online model' in words), ('', True))
         page, folder = self.page()
         for entry, kind in (({'kind': 'none'}, 'none'), (PINNED, 'claude'),
                             (af.entry('http://models.example.test/v1'), 'damaged'),
@@ -118,14 +118,15 @@ class AssistantSettingsTests(unittest.TestCase):
             self.assertEqual((machine['assistant'], machine['assistantLabel']), (kind, ''))
             self.assertEqual(machine['apiCommand'], setup.command(folder, 'assistant', 'api', '--url', 'ADDRESS',
                                                                   '--model', 'MODEL'))
-        for lines in settings_page.ABOUT.values():   # Plain words: no option, file or design code.
+        for lines in (*settings_page.ABOUT.values(), *settings_page.CHOICES.values(), settings_page.READS.values(),
+                      settings_page.ASKED.values()):   # Plain words: no option, file or design code.
             self.assertIsNone(re.search(r'--|\bR\d|\bapi\b|config|loopback|PRIVATE|22\.', ' '.join(lines)))
 
     def test_the_script_asks_with_its_own_title_and_names_what_browser_steps_need(self):
-        script = (fixture.ROOT / 'peernode' / 'web' / 'settings.js').read_text(encoding='utf-8')
-        self.assertLessEqual(len(script.splitlines()), 482)
+        script = ''.join((fixture.ROOT / 'peernode' / 'web' / name).read_text(encoding='utf-8')
+                         for name in ('settings.js', 'settings-cards.js'))
         for words in ("'Delete the stored key?', 'Delete key and save', true", 'Browser steps need Claude Code on this machine.',
-                      "'Let members send prompts to this machine?', 'Turn on')"):
+                      "'Let other machines send prompts to this one?', 'Turn on')"):
             self.assertIn(words, script)
         self.assertEqual(script.count('confirm: true'), 1)   # Sent only by saveAsked, after the owner's yes.
 

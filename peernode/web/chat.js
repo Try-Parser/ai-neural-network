@@ -393,12 +393,19 @@ $('new-chat-top').addEventListener('click', startNew);
 $('side-open').addEventListener('click', openSide);
 $('side-close').addEventListener('click', () => closeSide(true));
 $('scrim').addEventListener('click', () => closeSide(true));
-// settings.js loads at the first Settings click, so a page load asks for four files at once (the server has 4 for files).
+// The Settings files load at the first Settings click, one after the other, so a page load asks for four files at once (the
+// server has 4 for files). settings.js is last: it takes over the click.
+const settingsFiles = ['settings-cards.js', 'settings.js'];
 $('open-settings').addEventListener('click', function loadSettings() {
-  if (document.querySelector('script[src="settings.js"]')) return;   // Still loading from an earlier click.
+  if (document.querySelector('script[src="' + settingsFiles[0] + '"]')) return;   // Still loading from an earlier click.
   const script = document.createElement('script');
-  script.src = 'settings.js';
-  script.onload = () => { $('open-settings').removeEventListener('click', loadSettings); showSettings(); };
+  script.src = settingsFiles[0];
+  script.onload = () => {
+    settingsFiles.shift();
+    if (settingsFiles.length) return loadSettings();
+    $('open-settings').removeEventListener('click', loadSettings);
+    return showSettings();
+  };
   script.onerror = () => { script.remove(); notice('Settings could not be loaded; press Settings again.'); };
   document.head.append(script);
 });

@@ -223,7 +223,7 @@ class TableTests(unittest.TestCase):
         self.assertIn("line.textContent = 'Waiting for your approval'", render)
 
     def test_settings_label_says_never_ask_in_plain_words(self):
-        page = (ROOT / 'peernode' / 'web' / 'settings.js').read_text(encoding='utf-8')
+        page = (ROOT / 'peernode' / 'web' / 'settings-cards.js').read_text(encoding='utf-8')
         self.assertIn('It does not work if Claude Code is set to never ask.', page)
         self.assertNotIn('dontAsk', page)
 

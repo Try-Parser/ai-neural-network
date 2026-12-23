@@ -115,8 +115,30 @@ def network_init(folder, secret, override=False):
     config = nodes.read_config(folder)
     config['on_listening_machine'] = bool(override)
     nodes.write_config(folder, config)
-    return ['Network key created. Give members this fingerprint out of band:', '  ' + fingerprint,
+    done = ['Your network is started. Its fingerprint (the network check code on the Settings page):', '  ' + fingerprint,
             'Back up network.key.PRIVATE (encrypted) and issued.json offline; losing them means re-keying the network.']
+    return done + _join_own(Path(folder), config, fingerprint, secret, done)
+
+
+def _join_own(folder, config, fingerprint, secret, done):
+    """network init's last step: sign this folder's own request, which came from nowhere else, and join with it."""
+    name = config.get('name')
+    if not name:
+        return ['This machine has no name yet, so it is not in the network. Name it on the Settings page (or run init '
+                '--name NAME); the page then shows what is left to do.']
+    if any((folder / part).exists() for part in (identity.NODE_CRT, identity.NODE_KEY + '.next')):
+        return []   # It joined before, or a new key waits: nothing is replaced here.
+    left = 'signed and joined'
+    try:
+        register(folder, folder / identity.NODE_CSR, name, secret)
+        left = 'joined (it is signed already)'
+        join(folder, folder / (name + '.crt'), folder / identity.NETWORK_CRT, fingerprint)
+    except (PeerError, OSError, ValueError, sqlite3.Error, store.StoreError) as error:
+        why = str(error) if isinstance(error, PeerError) else 'A file or the store could not be read or written.'
+        raise PeerError('\n'.join(done + [
+            'This machine is not in it yet: %s' % why, 'Left to do: %s must be %s. Do not run this command again; press '
+            'Refresh on the Settings page, it shows that step.' % (name, left)])) from error
+    return ['This machine (%s) is in it. Go back to the Settings page and press Refresh.' % name]
 
 
 def check_replace(replace, after_seq):
@@ -251,8 +273,8 @@ def first_init(folder, name):
     if not member_name(name):
         raise PeerError('A member name is 1-40 of a-z, 0-9 and "-", and not peer-network.')
     if (Path(folder) / identity.NODE_KEY).exists() or nodes.read_config(folder).get('name'):
-        raise PeerError('This machine already has a name and key; a new key is made with the command shown under '
-                        'This machine.')
+        raise PeerError('This machine already has a name and key; a new key is made with the command under Network, '
+                        'Advanced.')
     return member_init(folder, name)
 
 

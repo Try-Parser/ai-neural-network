@@ -118,7 +118,8 @@ class OnePageTests(unittest.TestCase):
         for _ in range(chat.CONCURRENT):
             self.assertTrue(lanes[None].acquire(blocking=False))
         self.addCleanup(lambda: [lanes[None].release() for _ in range(chat.CONCURRENT)])
-        for path in (*NETWORK_FILES, '/', '/chat.css', '/chat-md.js', '/chat-render.js', '/chat.js', '/settings.js'):
+        for path in (*NETWORK_FILES, '/', '/chat.css', '/chat-md.js', '/chat-render.js', '/chat.js', '/settings.js',
+                     '/settings-cards.js'):
             with self.subTest(path):
                 self.assertEqual(self.request(path)[0], 200)
         self.assertEqual(self.report()[0], 503)   # The report is a chat request like every other.

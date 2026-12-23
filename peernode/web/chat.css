@@ -217,6 +217,7 @@ textarea::placeholder{color:var(--muted);opacity:1}
   font:inherit;font-size:15px;line-height:1.4;color:var(--ink);background:var(--box);border:1px solid var(--field-edge);
   border-radius:10px}
 .set-text{flex:none;display:block;max-height:none;resize:vertical;font-family:var(--mono);font-size:13px}
+.set-card ::placeholder{color:var(--muted);opacity:1}
 .set-card [aria-invalid=true]{border-color:var(--bad)}
 .set-card :is(input,select,textarea):focus-visible{outline:2px solid var(--focus);outline-offset:1px;border-color:var(--focus)}
 .set-choices{margin:10px 0 0;padding:0;border:0}
@@ -243,11 +244,39 @@ textarea::placeholder{color:var(--muted);opacity:1}
 .chip-revoked,.chip-forked,.chip-flooding{color:var(--bad);border-color:var(--bad-line)}
 .chip-offline{color:var(--warn);border-color:var(--warn-line)}
 .set-lines{white-space:pre-line}
+.set-about{display:grid;gap:4px;margin:-4px 0 8px;padding-left:30px}
+.set-choice + .set-help{padding-left:30px}
+.set-done{margin-top:10px;color:var(--ink)}
+/* Folds: rare or technical parts, and the two ways into a network (.set-pick) as bordered choices. */
+.set-fold{margin-top:12px}
+.set-fold>summary{display:flex;align-items:center;gap:12px;width:fit-content;min-height:44px;padding-right:12px;font-size:15px;
+  font-weight:600;cursor:pointer;list-style:none;border-radius:10px}
+.set-fold>summary::-webkit-details-marker{display:none}
+.set-fold>summary::before{content:"";flex:none;width:8px;height:8px;margin:0 3px 0 5px;border:solid currentColor;
+  border-width:0 2px 2px 0;transform:rotate(-45deg)}
+.set-fold[open]>summary::before{transform:rotate(45deg)}
+.set-fold>summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.set-fold-body{padding-bottom:4px}
+.set-pick{border:1px solid var(--field-edge);border-radius:12px}
+.set-pick>summary{width:auto;padding:10px 14px;border-radius:12px}
+.set-pick>summary:hover{background:var(--hover)}
+.set-pick-title{display:block}
+.set-pick .set-help{font-weight:400}
+.set-pick>.set-fold-body{padding:0 16px 16px}
+.set-steps{margin:8px 0 0;padding-left:26px}
+.set-steps>li{padding-left:4px}
+.set-steps>li+li{margin-top:20px}
+.set-steps>li::marker{font-weight:600}
+.set-step{font-weight:600}
+.set-steps :is(.set-help,.set-mono){margin-top:4px}
+.set-steps .set-field .set-help{margin-top:0}
+.set-steps li>.btn{margin:8px 0 4px}
 .set :is(h1,h2):focus{outline:none}
 .set :is(h1,h2):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media (max-width: 899px){
   .set-col{padding:4px 12px 48px}
   .set-card{padding:16px}
+  .set-pick>.set-fold-body{padding:0 12px 14px}
   .set .head .btn-quiet{padding:8px 10px}
 }
 

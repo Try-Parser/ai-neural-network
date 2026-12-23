@@ -143,7 +143,9 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertEqual(page.post('seeds', {'action': 'add', 'seed': '203.0.113.7:7700'})[0], 200)
 
     def test_the_page_says_it_plainly_and_the_terminal_keeps_its_words(self):
-        code = re.sub(r'//[^\n]*', '', (fixture.ROOT / 'peernode' / 'web' / 'settings.js').read_text(encoding='utf-8'))
+        web = fixture.ROOT / 'peernode' / 'web'
+        code = re.sub(r'//[^\n]*', '', ''.join((web / name).read_text(encoding='utf-8')
+                                               for name in ('settings.js', 'settings-cards.js')))
         script = '\n'.join(re.findall(r"'(?:\\.|[^'\\\n])*'", code))   # The page's words: its string literals.
         for phrase in (r'\(R\d', r'\(share\)', 'init --rotate', 're-join', 'after-seq', r' head\b', r'\bhead ',
                        'Seeds', 'Listener service'):
@@ -157,7 +159,8 @@ class SettingsRefusalTests(unittest.TestCase):
         self.assertIn('(R68)', setup.PAID_CREDITS_WARNING)   # The terminal text is unchanged.
         alice = self.net.member('alice')
         status, answer = Page(self, alice.folder).post('accept', {'state': 'on', 'daily': 5})
-        self.assertEqual((status, answer['error']), (400, 'Choose an assistant above and press Save assistant.'))
+        self.assertEqual((status, answer['error']), (400, 'Choose an assistant under Who answers your chats and save it '
+                                                          'first.'))
         with self.assertRaises(PeerError) as caught:
             setup.accept(alice.folder, True, 5)
         self.assertIn('Choose an assistant first', str(caught.exception))

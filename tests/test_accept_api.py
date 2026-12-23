@@ -57,14 +57,14 @@ class AcceptTests(unittest.TestCase):
                 self.assertEqual(run(node, 'accept', 'on'), (2, 'peer: %s\n' % told))
                 self.assertEqual(run(node, 'browser', 'on'), (2, 'peer: %s\n' % browser.NEED_CLAUDE))
                 self.assertEqual(run(node, 'accept', 'off')[0], 0)
-        self.assertEqual(settings_page.plain(FIRST), 'Choose an assistant above and press Save assistant.')
+        self.assertEqual(settings_page.plain(FIRST), 'Choose an assistant under Who answers your chats and save it first.')
 
     def test_browser_steps_need_claude_code(self):
         node = af.light_node(self, assistant=af.entry(HOSTED))
         code, text = run(node, 'browser', 'on')
         self.assertEqual((code, 'browser steps need Claude Code' in text), (2, True))
         self.assertFalse(browser.is_on(fixture.config_of(node.folder)))
-        self.assertEqual(settings_page.plain(browser.NEED_CLAUDE), 'Choose Claude Code above and press Save assistant.')
+        self.assertEqual(settings_page.plain(browser.NEED_CLAUDE), 'Choose Claude Code under Who answers your chats and save it first.')
         self.assertEqual(run(node, 'browser', 'off')[0], 0)
 
 

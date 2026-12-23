@@ -59,7 +59,7 @@ class SettingsPageTests(unittest.TestCase):
             self.assertEqual(page.post('register', {'request': request, 'name': 'alice'})[0], 400)   # Issued already.
             self.assertEqual(page.post('revoke', {'name': 'alice', 'afterSeq': 0})[0], 200)
         self.assertEqual(identity.issued(self.net.owner), issued)
-        for name in ('settings.js', 'chat.html'):   # No password field on the page to type a passphrase into.
+        for name in ('settings.js', 'settings-cards.js', 'chat.html'):   # No password field to type a passphrase into.
             self.assertNotIn('password', (fixture.ROOT / 'peernode' / 'web' / name).read_text(encoding='utf-8').lower())
 
     def test_join_is_refused_once_joined_and_never_re_pins_the_network(self):
@@ -115,7 +115,7 @@ class SettingsPageTests(unittest.TestCase):
         for name in ('dave; rm -rf ~', 'Dave', '"dave"', 'peer-network', 'x' * 41, 7):
             self.assertEqual(page.post('register', {'request': request, 'name': name})[0], 400)
         self.assertEqual(page.post('register', {'request': request, 'name': 'erin'})[1]['error'],
-                         'The request names a different member.')
+                         'That request code belongs to a machine with another name.')
         status, preview = page.post('register', {'request': request, 'name': 'dave'})
         self.assertEqual(status, 200)
         saved = self.net.owner / setup.REQUESTS / 'dave.csr'
@@ -177,8 +177,8 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(state['requestFingerprint'], identity.csr_name(
             identity.OpenSSL(self.net.openssl, folder), folder / identity.NODE_CSR)[1])
         key = (folder / identity.NODE_KEY).read_bytes()
-        self.assertIn('command shown under This machine', page.post('init', {'name': 'frank'})[1]['error'])
-        self.assertIn('command shown under This machine', page.post('init', {'name': 'other'})[1]['error'])
+        self.assertIn('command under Network, Advanced', page.post('init', {'name': 'frank'})[1]['error'])
+        self.assertIn('command under Network, Advanced', page.post('init', {'name': 'other'})[1]['error'])
         self.assertEqual((folder / identity.NODE_KEY).read_bytes(), key)
         self.assertEqual(page.request('/api/state')[0], 200)
 
@@ -205,7 +205,7 @@ class SettingsPageTests(unittest.TestCase):
         html = (fixture.ROOT / 'peernode' / 'web' / 'chat.html').read_text(encoding='utf-8')
         loads = len(re.findall(r'<script src=|<link rel="stylesheet"', html))
         self.assertLessEqual(loads, chat.CONCURRENT)   # A fifth file at once is answered 503 (no queue).
-        self.assertNotIn('settings.js', html)   # Loaded at the first Settings click.
+        self.assertNotRegex(html, r'src="settings')   # Loaded at the first Settings click.
 
     def test_a_passphrase_with_a_control_character_is_refused_before_openssl(self):
         for secret in ('a' * 20 + '\nrest', 'tab\there' * 3, 'x' * 1025):
