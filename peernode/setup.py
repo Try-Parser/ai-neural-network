@@ -126,8 +126,9 @@ def _join_own(folder, config, fingerprint, secret, done):
     if not name:
         return ['This machine has no name yet, so it is not in the network. Name it on the Settings page (or run init '
                 '--name NAME); the page then shows what is left to do.']
-    if any((folder / part).exists() for part in (identity.NODE_CRT, identity.NODE_KEY + '.next')):
-        return []   # It joined before, or a new key waits: nothing is replaced here.
+    if (folder / (identity.NODE_KEY + '.next')).exists():   # Nothing is replaced here.
+        return ['This machine (%s) has a new key that is not signed yet, so it is not in the network. Press Refresh on the '
+                'Settings page; it shows what is left to do.' % name]
     left = 'signed and joined'
     try:
         register(folder, folder / identity.NODE_CSR, name, secret)
@@ -280,13 +281,14 @@ def first_init(folder, name):
 
 def join(folder, crt_path, network_path, fingerprint):
     member = nodes.Node(folder)
-    name = identity.join(folder, member.tool, crt_path, network_path, fingerprint)
-    if name != member.name:
-        raise PeerError('The certificate names %s, not this member.' % name)
-    member.config['network_fingerprint'] = normal_fingerprint(fingerprint)
-    member.save_config()
-    with closing(member.open()) as db:
-        member.remember_own_cert(db)
+    with identity.undo_first_join(folder):
+        name = identity.join(folder, member.tool, crt_path, network_path, fingerprint)
+        if name != member.name:
+            raise PeerError('The certificate names %s, not this member.' % name)
+        member.config['network_fingerprint'] = normal_fingerprint(fingerprint)
+        member.save_config()
+        with closing(member.open()) as db:
+            member.remember_own_cert(db)
     return ['Joined as %s.' % name] + mcp_lines().split('\n')
 
 
@@ -301,7 +303,7 @@ def certificate_box(text, label):
 def join_pasted(folder, certificate, network_certificate, fingerprint):
     """The page's join: refused once joined (re-join stays a terminal command), each box checked, then join()."""
     folder = Path(folder)
-    if (folder / identity.NODE_CRT).is_file() or (folder / (identity.NODE_KEY + '.next')).exists():
+    if (folder / identity.NODE_CRT).is_file():   # A new key that waits before the first join joins like any other.
         raise PeerError('This machine has already joined; joining again is a terminal command.')
     member_pem = certificate_box(certificate, 'member certificate')
     network_pem = certificate_box(network_certificate, 'network certificate')

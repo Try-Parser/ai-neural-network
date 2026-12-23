@@ -1,4 +1,5 @@
 """Membership: the peer folder, the owner-held network key, member keys, registration and join."""
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -94,6 +95,33 @@ def confirm_private(folder, key_path, sid, run=subprocess.run, windows=os.name =
         os.chmod(key_path, 0o600)
 
 
+@contextmanager
+def _all_or_nothing(*paths):
+    """A stop part way (also Ctrl+C) deletes the files made here and puts back what was there, so it can run again."""
+    before = {path: path.read_bytes() if path.exists() else None for path in paths}
+    try:
+        yield
+    except BaseException:
+        for path, data in before.items():
+            with suppress(OSError):   # A file held open stays; the first error is the one to show.
+                path.unlink(missing_ok=True) if data is None else path.write_bytes(data)
+        raise
+
+
+@contextmanager
+def undo_first_join(folder):
+    """A first join that stops part way (also Ctrl+C) leaves no node.crt; a re-join never loses the certificate."""
+    certificate = Path(folder) / NODE_CRT
+    first = not certificate.exists()
+    try:
+        yield
+    except BaseException:
+        if first:
+            with suppress(OSError):
+                certificate.unlink(missing_ok=True)
+        raise
+
+
 def network_init(folder, tool, passphrase, sharing=False, override=False):
     folder = Path(folder)
     if sharing and not override:
@@ -102,11 +130,15 @@ def network_init(folder, tool, passphrase, sharing=False, override=False):
         raise PeerError('The passphrase needs at least %d characters.' % MIN_PASSPHRASE)
     if (folder / NETWORK_KEY).exists():
         raise PeerError('A network key already exists in this folder.')
-    tool.run('req', '-x509', *CURVE, '-days', '36500', '-subj', '/CN=' + NETWORK,
-             '-addext', 'basicConstraints=critical,CA:TRUE,pathlen:0', '-addext', 'keyUsage=critical,keyCertSign',
-             '-keyout', folder / NETWORK_KEY, '-out', folder / NETWORK_CRT, '-passout', 'stdin',
-             stdin=passphrase.encode() + b'\n')
-    (folder / ISSUED).write_text('[]\n', encoding='utf-8')
+    if (folder / NODE_CRT).exists():   # Its network.crt is that network's anchor: a new one would cut it off.
+        raise PeerError('This machine is already in a network, so nothing was changed. Another network needs its own '
+                        'data folder: give a new one with --folder.')
+    with _all_or_nothing(folder / NETWORK_KEY, folder / NETWORK_CRT, folder / ISSUED):
+        tool.run('req', '-x509', *CURVE, '-days', '36500', '-subj', '/CN=' + NETWORK,
+                 '-addext', 'basicConstraints=critical,CA:TRUE,pathlen:0', '-addext', 'keyUsage=critical,keyCertSign',
+                 '-keyout', folder / NETWORK_KEY, '-out', folder / NETWORK_CRT, '-passout', 'stdin',
+                 stdin=passphrase.encode() + b'\n')
+        (folder / ISSUED).write_text('[]\n', encoding='utf-8')
     return cert_fingerprint((folder / NETWORK_CRT).read_text(encoding='ascii'))
 
 
@@ -145,6 +177,22 @@ def csr_name(tool, csr_path):
     return name, csr_fingerprint(pem)
 
 
+def _member_key(folder):
+    """The key a request or a new certificate belongs to: the waiting one of a rotation, else the one in use."""
+    waiting = folder / (NODE_KEY + '.next')
+    return waiting if waiting.exists() else folder / NODE_KEY
+
+
+def _check_own_request(folder, tool, name):
+    """This folder's node.csr is signed only for this folder's key: join would refuse the certificate otherwise."""
+    key = _member_key(folder)
+    asked = tool.run('req', '-in', folder / NODE_CSR, '-noout', '-pubkey').decode('ascii')
+    if not key.exists() or asked.strip() != tool.key_public(key).strip():
+        rotate = ' --rotate' if key != folder / NODE_KEY or (folder / NODE_CRT).exists() else ''   # Never over one in use.
+        raise PeerError('node.csr was not made with this machine\'s own key, so it was not signed. First run init '
+                        '--name %s%s: it makes a new key and request.' % (name, rotate))
+
+
 def register(folder, tool, csr_path, name, passphrase, replace=None, confirm=lambda fingerprint: True):
     """Sign a member certificate; returns (path, row). replace = fingerprint of the certificate it supersedes."""
     folder = Path(folder)
@@ -157,6 +205,8 @@ def register(folder, tool, csr_path, name, passphrase, replace=None, confirm=lam
     holders = [row for row in rows if row['name'] == name]
     if holders and (replace is None or normal_fingerprint(replace) not in {row['fingerprint'] for row in holders}):
         raise PeerError('That name was already issued; use --replace <old fingerprint> to re-key it.')
+    if Path(csr_path).resolve() == (folder / NODE_CSR).resolve():
+        _check_own_request(folder, tool, name)
     if not confirm(fingerprint):
         raise PeerError('Not signed.')
     serial = '0x' + secrets.token_hex(16)
@@ -192,7 +242,7 @@ def join(folder, tool, crt_path, network_path, expected):
         raise PeerError('This machine holds a network key: it joins only that network (its own network.crt).')
     pem = Path(crt_path).read_text(encoding='ascii')
     fields = tool.check_cert(network_pem, pem)
-    key = folder / (NODE_KEY + '.next') if (folder / (NODE_KEY + '.next')).exists() else folder / NODE_KEY
+    key = _member_key(folder)
     if tool.public_key(pem).strip() != tool.key_public(key).strip():
         raise PeerError('The certificate does not belong to this machine\'s key.')
     if key != folder / NODE_KEY:

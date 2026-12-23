@@ -62,7 +62,8 @@ It asks for a passphrase twice (at least 12 characters; it reaches OpenSSL throu
 and prints the network fingerprint. When this data folder already has a member name and has not joined a network, the same
 command also signs this machine's own request and joins it: one passphrase, nothing to copy back. Without a name it only
 makes the key and says so; if signing or joining stops, it says what is done and what is left, and the Settings page offers
-that step. Give the fingerprint to members out of band (in person, a call). Back up `network.key.PRIVATE` (encrypted) and
+that step. A folder that is already in a network is refused and left as it is: another network needs its own data folder
+(`--folder`). Give the fingerprint to members out of band (in person, a call). Back up `network.key.PRIVATE` (encrypted) and
 `issued.json` offline: losing them means re-registering every member.
 
 Register a member from its `node.csr` (compare the request fingerprint it shows with the member out of band), and
@@ -328,7 +329,8 @@ the terminal's: a *request code* is `node.csr`, a *machine code* is `<name>.crt`
   removing (revoking) a machine, a new key, and joining again.
 - Connections (once joined): the addresses this machine tries first, and whether others may connect to this one (nobody,
   the same local network, or the internet, with address, port and optional ranges); the firewall step is shown for you to
-  run, never run. The machine that holds the network key cannot be connected to, so the other machine must allow it.
+  run, never run. The machine that holds the network key cannot be connected to (unless its network was started with
+  `--on-listening-machine`), so the other machine must allow it.
 - Prompts from other machines (once joined, or while it is on): `accept`; turning it on shows the same warnings as the
   terminal and asks you to confirm.
 

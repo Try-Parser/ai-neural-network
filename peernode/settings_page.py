@@ -201,6 +201,13 @@ def _text(path):
         return ''
 
 
+def _code(pem):
+    try:
+        return cert_fingerprint(pem) if pem else ''
+    except PeerError:
+        return ''
+
+
 def _owner(folder, name, request):
     """The key machine's panel: the network certificate, the issued list with each certificate to copy, and the command
     that signs this machine's own request while it is not in its network yet."""
@@ -210,25 +217,20 @@ def _owner(folder, name, request):
         issued = identity.issued(folder)
     except (PeerError, OSError, ValueError):
         issued = []
+    own = _code(_text(folder / identity.NODE_CRT))
     for row in issued:
         pem = _text(folder / (row['name'] + '.crt')) if member_name(row['name']) else ''
-        try:
-            same = bool(pem) and cert_fingerprint(pem) == row['fingerprint']
-        except PeerError:
-            same = False
+        same = _code(pem) == row['fingerprint']
         head = setup.last_head(folder, row['name']) if row['state'] == 'active' else 0
         rows.append(dict(row, certificate=pem if same else '', head=head))
-    try:
-        fingerprint = cert_fingerprint(network) if network else ''
-    except PeerError:
-        fingerprint = ''
     finish = ''
     if request and member_name(name) and not any(row['name'] == name for row in rows):
         try:
             finish = setup.command(folder, 'network', 'register', setup.quoted(folder / identity.NODE_CSR), '--name', name)
         except PeerError:
             pass
-    return {'networkCertificate': network, 'networkFingerprint': fingerprint, 'issued': rows, 'finish': finish}
+    return {'networkCertificate': network, 'networkFingerprint': _code(network), 'issued': rows, 'finish': finish,
+            'own': next((row['state'] for row in rows if row['fingerprint'] == own), '')}   # This machine's certificate.
 
 
 def _members(folder):
@@ -247,8 +249,8 @@ def view(folder):
         return 500, {'error': READ_FAILED}
 
 
-def _commands(folder, config, joined):
-    """The terminal-only member steps as lines to copy: a new key (init --rotate) and joining with its new
+def _commands(folder, config):
+    """A joined machine's terminal-only steps as lines to copy: a new key (init --rotate) and joining with its new
     certificate. Built from the checked name and fingerprint only."""
     name, fingerprint = config.get('name') or '', config.get('network_fingerprint') or ''
     if not member_name(name):
@@ -257,7 +259,7 @@ def _commands(folder, config, joined):
         rotate = setup.command(folder, 'init', '--name', name, '--rotate')
         rejoin = setup.command(folder, 'join', name + '.crt', setup.quoted(folder / identity.NETWORK_CRT),
                                '--network-fingerprint', fingerprint if re.fullmatch(r'[0-9a-f]{64}', fingerprint)
-                               else 'FINGERPRINT') if joined or (folder / (identity.NODE_KEY + '.next')).exists() else ''
+                               else 'FINGERPRINT')
     except PeerError:
         return '', ''
     return rotate, rejoin
@@ -268,7 +270,8 @@ def _commands(folder, config, joined):
 CHOICES = {
     'claude': ['Uses the files, commands and permissions you gave it on this computer. What you type goes to the service '
                'your Claude Code is signed in to.'],
-    'none': ['No assistant answers here. You only get what your network has shared.'],
+    'none': ['No assistant answers here. In a network, another machine may read your chat and answer it; if none can, you get '
+             'what the network has shared.'],
 }
 ABOUT = {
     'damaged': ('The saved model setting is damaged, so chats on this machine get no answer. Choose one below, or set the '
@@ -284,8 +287,7 @@ ABOUT = {
 }
 MAY_READ = 'In a network, another machine may read a chat that this one cannot answer, and answer it.'
 READS = {'claude': MAY_READ, 'hosted': MAY_READ, 'local': '', 'damaged': '',
-         'none': 'In a network, another machine may read a chat you send and answer it. If none can, you get what the '
-                 'network has shared on the subject.'}
+         'none': ''}   # Its choice says it, in every state.
 ASKED = {'claude': 'They can only search shared lessons here.', 'none': '', 'damaged': '',
          'hosted': 'They go to %(host)s too, at your cost. They can only search shared lessons.',
          'local': 'They are answered on this computer too. They can only search shared lessons.'}
@@ -330,8 +332,8 @@ def state(folder):
         'share': share, 'seeds': list(config.get('seeds') or []),
         'service': ('running' if Service(setup.APP).running() else 'not running') if share else '',
         'shell': 'PowerShell' if sys.platform == 'win32' else 'a terminal'}
-    if machine['hasKey']:
-        machine['rotate'], machine['rejoin'] = _commands(folder, config, joined)
+    if joined:
+        machine['rotate'], machine['rejoin'] = _commands(folder, config)
     owner = (folder / identity.NETWORK_KEY).is_file()
     create = ''
     if not owner and not share:

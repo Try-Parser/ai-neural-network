@@ -90,7 +90,8 @@ function startSteps(s) {
 
 function joinSteps(m) {
   return steps(['Send this request code to the person who runs the network.', copyBlock('Request code', m.request, 'set-request'),
-    help('Any message will do. It is not secret.')],
+    help('Any message will do. It is not secret.' + (m.rejoinPending
+      ? ' If you sent one before, send this one: this machine has a new key since.' : ''))],
   ['Read this check code to them by phone or in person, not in the same message.',
     copyBlock('Check code', m.requestFingerprint, 'set-reqfp'),
     help('It proves that nobody swapped the request code on the way.')],
@@ -112,7 +113,9 @@ function finishSteps(s) {   // This machine holds a network key and is not in it
     return [fact('Your network is started and ' + m.name + ' is signed. One step is left.'),
       action('join', 'Put this machine in your network', async () => ({connector: (await post('join', {certificate: mine.certificate,
         networkCertificate: s.owner.networkCertificate, fingerprint: s.owner.networkFingerprint})).connector,
-      text: 'Joined.', next: 'set-net-title', lines: []}), true)];
+      text: 'Joined.', next: 'set-net-title', lines: []}), true),
+      m.rejoinPending ? help('If it says that the code was made for another key, the new key of ' + m.name + ' is not signed yet. '
+        + 'The guide (docs/README.md) says how to replace the signed code.') : null];
   }
   return [fact('Your network is started, but ' + m.name + ' is not in it yet.'), s.owner.finish ? steps(
     ['Copy this command.', copyBlock(COMMAND(m), s.owner.finish, 'set-finish')],
@@ -137,19 +140,16 @@ function rejoin(m) {
 
 function soloCard(s) {
   const m = s.machine;
-  const waiting = m.rejoinPending ? [fact('A new key of this machine waits to be signed by the network\'s owner.'),
-    m.rejoin ? rejoin(m) : null] : [];
   const reads = m.reads ? el('p', {className: 'set-help set-more', text: m.reads}) : null;   // What joining means for chats.
   if (!m.hasKey) {
     return card('set-net', 'Network', null, fact((s.owner ? 'Your network is started. ' : 'This machine is not in a network. ')
       + 'Name this machine first, above.'));
   }
-  if (s.owner) return card('set-net', 'Network', null, ...(m.rejoinPending ? [] : finishSteps(s)), reads, ...waiting, newKeyFold(m));
+  if (s.owner) return card('set-net', 'Network', null, ...finishSteps(s), reads);
   return card('set-net', 'Network', null, fact(m.name + ' is not in a network. A network lets your machines share short '
-    + 'lessons and answer chats for each other.'), reads, ...waiting,
-  m.rejoinPending ? null : netChoice('set-create-way', 'Start my own network', 'For the first of your machines.', startSteps(s)),
-  m.rejoinPending ? null : netChoice('set-join-way', 'Join someone else\'s network', 'Or your own, started on another machine.',
-    joinSteps(m)), newKeyFold(m));
+    + 'lessons and answer chats for each other.'), reads,
+  netChoice('set-create-way', 'Start my own network', 'For the first of your machines.', startSteps(s)),
+  netChoice('set-join-way', 'Join someone else\'s network', 'Or your own, started on another machine.', joinSteps(m)));
 }
 
 // Network, once joined ----------------------------------------------------------------------------------------------
@@ -174,9 +174,17 @@ function machineDetails(members) {
         + ' · newest entry ' + row.head), el('p', {className: 'set-help set-mono', text: row.fingerprint}))))));
 }
 
+const OWN = {   // What the owner's list says about this machine's own certificate.
+  active: ' is in your network. You run the network from this machine.',
+  revoked: ' was removed from your network, so the other machines do not talk to it. To bring it back, make a new key under '
+    + 'Advanced; the guide (docs/README.md) says how to sign it and join again.',
+  none: ' keeps the key of your network, but it is not in it: the code it uses is not one that you signed here. The guide '
+    + '(docs/README.md) says how to sign it and join.',
+};
+
 function networkCard(s) {
   const m = s.machine;
-  return card('set-net', 'Network', null, fact(m.name + (s.owner ? ' is in your network. You run the network from this machine.'
+  return card('set-net', 'Network', null, fact(m.name + (s.owner ? OWN[s.owner.own] || OWN.none
     : ' is in a network that another machine runs.')),
   ...(m.rejoinPending ? [fact('A new key of this machine waits to be signed by the network\'s owner.'), rejoin(m)] : []),
   el('h3', {text: 'Other machines in your network'}),
@@ -214,9 +222,9 @@ function addSteps(s) {
       sent.length ? null : help('The machine code appears here once it is signed.')],
     ['Read this network check code to its owner by phone or in person. They type it there and join.',
       el('p', {id: 'set-ownfp', className: 'set-mono', text: s.owner.networkFingerprint})],
-    ['Connect the two.', help('This machine keeps the network\'s key, so others cannot connect to it. On the other machine, in '
-      + 'Settings under Connections, turn on "Let other machines connect to this one". Then type its address here, below, under '
-      + 'Connections. It worked when it shows as Working in the list above.')]);
+    ['Connect the two.', help((m.share ? '' : 'This machine keeps the network\'s key, so others cannot connect to it. ')
+      + 'On the other machine, in Settings under Connections, turn on "Let other machines connect to this one". Then type its '
+      + 'address here, below, under Connections. It worked when it shows as Working in the list above.')]);
 }
 
 function copyLine(label, text) {
@@ -266,7 +274,7 @@ function connectionsCard(m, owner) {
   return card('set-conn', 'Connections', 'Two machines can talk when one lets others connect to it and the other has its address.',
     el('h3', {text: 'Connect to another machine'}),
     m.seeds.length ? list : null,
-    field('set-seed', 'Address of the other machine', input({placeholder: '203.0.113.7:7700'}), (owner
+    field('set-seed', 'Address of the other machine', input({placeholder: '203.0.113.7:7700'}), (owner && !m.share
       ? 'Others cannot connect to this machine, because it keeps the network\'s key: the other machine must let you connect. ' : '')
       + 'Its Settings page shows the address under Connections, once it lets others connect.'),
     action('seeds', 'Add address', async () => {
@@ -313,7 +321,8 @@ function promptsCard(m) {
     el('label', {className: 'set-choice'}, el('input', {type: 'checkbox', id: 'set-accept', checked: m.accept.on,
       'aria-describedby': 'set-accept-help'}), 'Let other machines in my network ask this one'),
     el('p', {id: 'set-accept-help', className: 'set-help', text: (m.asked ? m.asked + ' ' : '')
-      + (m.share ? '' : 'None can arrive now, because this machine does not let others connect (Connections, above).')}),
+      + (!m.joined ? 'None can arrive now, because this machine is not in a network.' : m.share ? ''
+        : 'None can arrive now, because this machine does not let others connect (Connections, above).')}),
     field('set-daily', 'At most this many a day', daily, '1 to 500.'),
     action('accept', 'Save', () => saveAsked('accept', {state: $('set-accept').checked ? 'on' : 'off',
       daily: Number(value('set-daily'))}, 'Turned on.', 'Let other machines send prompts to this one?', 'Turn on'), false,
