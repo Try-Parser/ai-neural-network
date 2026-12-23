@@ -59,8 +59,11 @@ peernode.py network init
 ```
 
 It asks for a passphrase twice (at least 12 characters; it reaches OpenSSL through stdin only, never a command line)
-and prints the network fingerprint. Give that fingerprint to members out of band (in person, a call). Back up
-`network.key.PRIVATE` (encrypted) and `issued.json` offline: losing them means re-registering every member.
+and prints the network fingerprint. When this data folder already has a member name and has not joined a network, the same
+command also signs this machine's own request and joins it: one passphrase, nothing to copy back. Without a name it only
+makes the key and says so; if signing or joining stops, it says what is done and what is left, and the Settings page offers
+that step. Give the fingerprint to members out of band (in person, a call). Back up `network.key.PRIVATE` (encrypted) and
+`issued.json` offline: losing them means re-registering every member.
 
 Register a member from its `node.csr` (compare the request fingerprint it shows with the member out of band), and
 send `<name>.crt` and `network.crt` back:
@@ -250,7 +253,7 @@ Set up at the terminal or on the Settings page (next section), through the same 
   tool call your rules would ask about is refused (there is no one to answer the question). The page shows
   `Asked <name>` above the answer for every `ask_machine` call of the run, refused calls included, while the answer
   streams; it is not stored, so a reloaded chat no longer shows it.
-- `browser on|off` (also in Settings > This machine; off by default) lets your own prompts use your Chrome browser
+- `browser on|off` (also in Settings > Browser; off by default) lets your own prompts use your Chrome browser
   through Claude in Chrome, and every browser step waits for your **Approve** on the chat page: the card shows the
   step in plain words and the exact input the run sent, one card per step, one at a time, up to 10 minutes. Refuse
   tells the run not to try again; after 3 refusals in one send the run stops. Off starts your run with
@@ -307,22 +310,31 @@ The chat page's sidebar has **Settings**: each machine's owner sets up and chang
 machine only (same `127.0.0.1` page, same key, Host and Origin checks; on a cloud machine only through an SSH tunnel).
 Every change does exactly what its terminal command does (the code is shared, `peernode/setup.py`).
 
-- This machine: the name and key (the first `init` only), the assistant (Claude Code or none; a server is set up in the
-  terminal, so its address and key are never page fields), and prompts from members (`accept`); turning prompts on
-  shows the same warnings as the terminal and asks you to confirm.
-- Join a network: shows this machine's request and fingerprint to copy for the network owner, then takes the member
-  certificate, the network certificate and the network fingerprint the owner told you. Each box takes exactly one
-  certificate; a pasted private key is refused and never shown back. Join is refused once this machine has joined.
-- Connections: seeds (add, remove) and sharing (off, local or public, with address, port and the ranges for the
-  firewall step); the firewall step is shown for you to run, never run; the listener service state is read only.
-- Network owner (only where the network key is, or a Create step on a machine with no key that does not listen):
-  the network certificate and fingerprint, the issued list with each certificate to copy, Register (checks a pasted
-  request and its name, shows its fingerprint) and Revoke (shows the member's last known head).
-- Members: every other member this machine knows, with its state and what it says it is doing now.
+The page shows only what matters in this machine's state, in plain words; technical parts are in closed folds. Its words for
+the terminal's: a *request code* is `node.csr`, a *machine code* is `<name>.crt`, the *network code* is `network.crt`, a
+*check code* is a fingerprint, and an *address* another machine is reached at is a seed.
+
+- Name this machine (first use only): makes the name and key (`init`).
+- Who answers your chats: Claude Code, a model you set up, or nobody, each with what it can do and where a chat goes. **Use
+  another model** shows the `assistant api` command; its address and key are never page fields.
+- Browser: the `browser on|off` switch.
+- Network, before joining: **Start my own network** (one command, `network init` above, then Refresh) or **Join someone
+  else's network** (send the request code, read its check code out of band, paste the two codes that come back, type the
+  network check code you were told). Each box takes exactly one certificate; a pasted private key is refused and never shown
+  back. If this machine holds a network key and is not in its network yet, the step that is left shows instead.
+- Network, once joined: the other machines with their state and what they say they are doing now. On the machine that holds
+  the key, **Add another machine** gives the numbered steps: check a pasted request, sign it in the terminal, copy the codes
+  to send back. **Advanced** has the network check code, details and check codes of the other machines, everything signed,
+  removing (revoking) a machine, a new key, and joining again.
+- Connections (once joined): the addresses this machine tries first, and whether others may connect to this one (nobody,
+  the same local network, or the internet, with address, port and optional ranges); the firewall step is shown for you to
+  run, never run. The machine that holds the network key cannot be connected to, so the other machine must allow it.
+- Prompts from other machines (once joined, or while it is on): `accept`; turning it on shows the same warnings as the
+  terminal and asks you to confirm.
 
 **The network key and its passphrase stay in the terminal.** The page has no passphrase field and no route takes one.
-Create, Register and Revoke give you one command with this install's paths to copy and run in a terminal on the key
-machine (PowerShell on Windows); it asks the passphrase there. `network register` prints the request fingerprint
+Starting a network, signing and removing a machine give you one command with this install's paths to copy and run in a
+terminal on the key machine (PowerShell on Windows); it asks the passphrase there. `network register` prints the request fingerprint
 again before it signs: compare that terminal line with the member out of band, not the page's copy (a browser
 extension can change a page). A new key (`init --rotate`) and joining again with a new certificate are also given
 as one command to copy, never run by the page. Not on the page at all: `review` and
