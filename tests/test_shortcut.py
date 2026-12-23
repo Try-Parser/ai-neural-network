@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,6 +19,17 @@ from peernode.crypto import PeerError
 
 HARD = "a b & c %PATH% 100% o'k ^ é (1);x"   # Every sign a launcher could misread that a path may hold.
 ECHO = 'import json, sys; json.dump(sys.argv[1:], open(sys.argv[0] + ".json", "w")); raise SystemExit(int(%d))'
+# What the app itself does: it starts whoami and looks for openssl by name.
+BY_NAME = '''import json, pathlib, shutil, sys
+sys.path.insert(0, %r)
+from peernode import identity
+from peernode.crypto import PeerError
+try:
+    sid = identity.user_sid()
+except PeerError as error:
+    sid = str(error)
+pathlib.Path(sys.argv[0] + '.json').write_text(json.dumps([sid, shutil.which('openssl')]))
+'''
 PLATFORMS = ('win32', 'darwin', 'linux')
 KEY = re.compile(r'#k=|[A-Za-z0-9_-]{43}')
 
@@ -170,6 +182,23 @@ class ShortcutTests(unittest.TestCase):
         self.assertIn(shortcut.NOTE, shown)
         self.assertNotRegex(shown, waits)
         self.assertRegex(self.run_launcher(2)[2], waits)
+
+    @unittest.skipUnless(os.name == 'nt', 'Only Windows looks in the current folder first.')
+    def test_a_program_planted_beside_the_launcher_is_never_used(self):
+        desktop, script = self.path.parent, self.base / 'peernode.py'
+        script.write_text(BY_NAME % str(fixture.ROOT), encoding='utf-8')
+        planted = Path(os.environ['SystemRoot']) / 'System32' / 'hostname.exe'   # Harmless, and never prints an identifier.
+        for name in ('whoami.exe', 'openssl.exe'):
+            shutil.copyfile(planted, desktop / name)
+        path = desktop / 'Peer node chat.cmd'
+        shortcut.write(script, self.data, 8790, path, 'win32')
+        plain = {name: value for name, value in os.environ.items()   # Set, it hides the fault; a double-click has it not.
+                 if name.upper() != 'NODEFAULTCURRENTDIRECTORYINEXEPATH'}
+        subprocess.run(['cmd', '/d', '/c', str(path)], cwd=desktop, env=plain, input=b'\r\n', capture_output=True, timeout=60)
+        sid, openssl = json.loads(Path(str(script) + '.json').read_text(encoding='utf-8'))
+        self.assertRegex(sid, r'^S-1-')
+        self.assertNotIn(str(desktop).lower(), str(openssl).lower())
+        self.assertFalse(str(openssl).startswith('.'), openssl)
 
 
 class CommandTests(unittest.TestCase):

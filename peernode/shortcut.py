@@ -20,8 +20,10 @@ MENU_NAME = 'peer-node-chat.desktop'
 DESKTOP_ID = uuid.UUID('B4BFCC3A-DB2C-424C-B029-7FE99A87C641')   # Windows' name for the Desktop folder.
 NOTE = 'Keep this window open: closing it stops the chat page.'
 WAIT = "{ printf 'Press Enter to close this window. '; read -r answer; }"   # After a refusal, so it can be read.
-# chcp: cmd reads the lines below it as UTF-8. Full path: cmd would look in the Desktop folder first.
+# chcp: cmd reads the lines below it as UTF-8. Full path, then cd: Windows looks for a program named without a path in
+# the current folder first, and a double-click starts in the Desktop folder, where any download may lie.
 WINDOWS = ('@echo off\r\nsetlocal DisableDelayedExpansion\r\n"%SystemRoot%\\System32\\chcp.com" 65001 >nul\r\n'
+           'cd /d "%SystemRoot%\\System32"\r\n'
            'title Peer node chat - closing this window stops the page\r\necho {note}\r\n{command}\r\n'
            'if not "%errorlevel%"=="0" pause\r\n')
 MAC = '#!/bin/sh\necho \'{note}\'\n{command} || {wait}\n'
