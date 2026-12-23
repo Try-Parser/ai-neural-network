@@ -130,7 +130,7 @@
     const list = report.members;
     const online = list.filter((member) => member.state === "ok").length;
     $("net-kpi-online").textContent = list.length ? number.format(online) + " / " + number.format(list.length) : "0";
-    $("net-kpi-online-note").textContent = !list.length ? "none known yet" : list.length - online ? (list.length - online) + " need a look" : "all reachable";
+    $("net-kpi-online-note").textContent = !list.length ? "none known yet" : list.length - online ? (list.length - online) + (list.length - online === 1 ? " needs" : " need") + " a look" : "all reachable";
     const today = list.reduce((sum, member) => sum + member.receivedToday, 0);
     const total = list.reduce((sum, member) => sum + member.receivedTotal, 0);
     $("net-kpi-today").textContent = number.format(today);
