@@ -170,7 +170,7 @@ textarea::placeholder{color:var(--muted);opacity:1}
 .send:disabled{color:var(--on-off);background:var(--off);cursor:not-allowed;filter:none}
 .send.is-stop .icon{fill:currentColor}
 .send:focus-visible{box-shadow:0 0 0 2px var(--page)}
-.help{margin-top:8px;font-size:12.5px;line-height:1.5;text-align:center;color:var(--muted)}
+.help{overflow-wrap:anywhere;text-wrap:balance;margin-top:8px;font-size:12.5px;line-height:1.5;text-align:center;color:var(--muted)}
 .count{font-weight:600;color:var(--warn)}
 .busy-note{margin-top:8px;font-size:13px;text-align:center;color:var(--muted)}
 @media (min-width: 900px){ .busy-note{display:none} }   /* The sidebar note says it beside New chat. */

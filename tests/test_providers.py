@@ -170,8 +170,9 @@ class OwnChatTests(HostCase):
         self.assertTrue(server.bodies[0]['messages'][1]['content'].endswith('my question'))
         connection = HTTPConnection('127.0.0.1', self.server.port, timeout=60)
         connection.request('GET', '/api/state', headers={chat.KEY_HEADER: self.server.key})
-        self.assertEqual(json.loads(connection.getresponse().read()), {'machine': 'alice', 'assistant': 'api',
-                                                                          'staysHere': True})
+        self.assertEqual(json.loads(connection.getresponse().read()), {
+            'machine': 'alice', 'assistant': 'api', 'assistantLabel': 'test-model at 127.0.0.1', 'staysHere': True,
+            'network': 'none'})
         connection.close()
 
     def test_a_chat_of_a_model_on_this_computer_never_leaves_it(self):

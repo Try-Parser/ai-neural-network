@@ -12,7 +12,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-from . import providers, statuses, store
+from . import identity, providers, statuses, store
 from .crypto import NETWORK
 from .screen import load_terms
 
@@ -22,6 +22,25 @@ def _read_config(folder):
         return json.loads((Path(folder) / 'config.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
+
+
+def _joined(folder, config):
+    return bool(config.get('name')) and (folder / identity.NODE_CRT).is_file()
+
+
+def reach(folder, config):
+    """Which other machines a chat could go to: none (this machine is in no network), alone (in one, no other member
+    known yet), members, or unknown (the store cannot be read)."""
+    folder = Path(folder)
+    if not _joined(folder, config):
+        return 'none'
+    try:
+        with closing(sqlite3.connect((folder / 'peer.sqlite3').resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)) as db:
+            known = db.execute('SELECT 1 FROM certs WHERE name<>? AND fp NOT IN (SELECT fp FROM revocations) LIMIT 1',
+                               (config['name'],)).fetchone()
+    except sqlite3.Error:
+        return 'unknown'
+    return 'members' if known else 'alone'
 
 
 def _pid_alive(pid):
@@ -134,8 +153,8 @@ def _report(db, folder, config, now, live='counts'):
         "(SELECT hash FROM decisions)", (name or '',)).fetchone()[0]
     return {
         'configured': True,
-        'machine': {'name': name, 'sharing': bool(share), 'mode': share.get('mode', ''),
-                    'listen': '%s:%s' % (share['host'], share['port']) if share else '',
+        'machine': {'name': name, 'joined': _joined(folder, config), 'sharing': bool(share),
+                    'mode': share.get('mode', ''), 'listen': '%s:%s' % (share['host'], share['port']) if share else '',
                     'serveRunning': bool(serve and serve['stopped'] is None and _pid_alive(serve['pid'])),
                     'ownHead': heads.get(name, 0) if name else 0,
                     'networkFingerprint': config.get('network_fingerprint', ''),

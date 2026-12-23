@@ -196,7 +196,7 @@ class PromiseTests(LocalChatCase):
         script = (af.ROOT / 'peernode' / 'web' / 'chat.js').read_text(encoding='utf-8')
         for words in ("api('/api/send', {session: page.session, text, stays}", 'if (response.status === 409) {',
                       "'This chat was written for a model on this computer, so it is not sent to the assistant you have now. '",
-                      'staysHere() ? STAYS : page.local ? WRITTEN_HERE : MAY_LEAVE',
+                      '!staysHere() && page.local ? WRITTEN_HERE', '(staysHere() ? STAYS : leaves)',
                       "  if (page.controller) return;\n  notice('');\n  page.session = id;"):   # A notice is about one chat.
             self.assertIn(words, script)
 

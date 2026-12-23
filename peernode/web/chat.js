@@ -8,6 +8,8 @@ const page = {key: '', state: null, session: null, local: false, messages: [], c
 const narrow = window.matchMedia('(max-width: 899px)');
 const coarse = window.matchMedia('(pointer: coarse)');   // Touch keyboards: Enter adds a line, the arrow sends.
 const MAY_LEAVE = $('where').textContent;
+const LATER = 'No other machine in your network is known yet. One that appears later may read this chat and answer if this '
+  + "machine can't.";
 const STAYS = 'This chat stays on this computer. If the model does not answer, it is not sent to another machine.';
 const WRITTEN_HERE = 'This chat was written for a model on this computer, so it is not sent to the assistant you have now. '
   + 'Start a new chat.';
@@ -15,11 +17,12 @@ const staysHere = () => Boolean(page.state && page.state.staysHere);
 const here = () => (page.state && page.state.machine) || 'this machine';
 
 const KEY_IN_HASH = /(?:^#|&)k=([A-Za-z0-9_-]{20,100})/;
+const wantsSettings = /(?:^#|&)settings$/.test(location.hash);   // The monitoring page's link to Settings.
 
 function takeKey() {
   const match = KEY_IN_HASH.exec(location.hash);
-  if (match) {
-    sessionStorage.setItem(KEY_NAME, match[1]);
+  if (match) sessionStorage.setItem(KEY_NAME, match[1]);
+  if (match || wantsSettings) {
     history.replaceState(history.state, '', location.pathname + location.search);   // The key leaves the address bar.
   }
   page.key = sessionStorage.getItem(KEY_NAME) || '';
@@ -56,8 +59,17 @@ async function readState() {
   sayWhere();
 }
 
-function sayWhere() {   // Where the next prompt of the open chat can go.
-  $('where').textContent = staysHere() ? STAYS : page.local ? WRITTEN_HERE : MAY_LEAVE;
+function answersFrom(state) {
+  if (state.assistantLabel) return 'Answers come from ' + state.assistantLabel + '. ';
+  if (state.assistant !== 'none' || state.staysHere) return '';   // staysHere without a name: its set-up is not valid.
+  return 'This machine has no assistant yet; choose one in Settings. ';
+}
+
+function sayWhere() {   // Who answers the next prompt of the open chat and where it can go. Unknown: the notice stays.
+  const state = page.state || {};
+  const leaves = state.network === 'none' ? '' : state.network === 'alone' ? LATER : MAY_LEAVE;
+  $('where').textContent = !staysHere() && page.local ? WRITTEN_HERE
+    : (answersFrom(state) + (staysHere() ? STAYS : leaves)).trim();
 }
 
 // While an answer streams, chats cannot be opened, started or deleted; the reason shows where the controls are.
@@ -414,6 +426,7 @@ window.addEventListener('popstate', () => {
     await readState();
     const id = new URLSearchParams(location.search).get('s');
     await choose(id ? Number(id) : null, false);
-    $('prompt').focus();
+    if (wantsSettings) $('open-settings').click();
+    else $('prompt').focus();
   } catch (error) { /* The notice already says what to do. */ }
 })();
