@@ -61,7 +61,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertIn('const unread = !report.configured && report.joined === true;', script)
         self.assertIn('const alone = !unread && (', script)
         self.assertIn('classList.toggle("is-unread", unread);', script)
-        self.assertLess(script.index('if (unread) throw'), script.index('"Updated "'))   # load() then says so.
+        self.assertLess(script.index('if (unread) throw'), script.index('note || "Updated at "'))   # load() then says so.
 
     def test_the_way_to_settings_is_a_link_only_beside_the_chat_page(self):
         script = asset('status.js')
