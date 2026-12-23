@@ -3,6 +3,7 @@ import re
 import unittest
 
 import peer_fixture as fixture
+from peernode import status
 
 WEB = fixture.ROOT / 'peernode' / 'web'
 
@@ -32,9 +33,35 @@ class MonitoringTests(unittest.TestCase):
         page, script, sheet = asset('status.html'), asset('status.js'), asset('status.css')
         self.assertRegex(page, r'<section id="net-alone"[^>]* hidden>')
         self.assertIn('This machine is not in a network yet', page)
-        self.assertIn('const alone = !report.configured || !report.machine.joined;', script)
+        self.assertIn('(!report.configured || !report.machine.joined);', script)
         self.assertRegex(sheet, r':is\(\.is-unread,\.is-alone,\.is-locked\)>:is\(section,\.net-grid\):not\(#net-locked,#net-alone\)')
         self.assertIn('.is-locked>#net-alone{display:none}', sheet)   # Without a key the page tells nothing.
+
+    def test_a_joined_machine_whose_files_cannot_be_read_is_never_called_not_joined(self):
+        network = fixture.Network(self)
+        member, waiting = network.member('bob'), network.member('carol', join=False)
+        for name, spoil in (('config.json', lambda path: path.write_text('{', encoding='utf-8')),
+                            ('peer.sqlite3', lambda path: path.unlink())):
+            path = member.folder / name
+            whole = path.read_bytes()
+            spoil(path)
+            with self.subTest(name=name):
+                report = status.report(member.folder)
+                self.assertEqual(report, {'configured': False, 'joined': True})
+                self.assertIn('is in a network', status.as_text(report))
+            path.write_bytes(whole)
+        self.assertTrue(status.report(member.folder)['configured'])
+        (waiting / 'config.json').write_text('{', encoding='utf-8')
+        report = status.report(waiting)
+        self.assertEqual(report, {'configured': False})
+        self.assertIn('run init', status.as_text(report))
+
+    def test_the_page_says_that_a_joined_machine_could_not_be_read(self):
+        script = asset('status.js')
+        self.assertIn('const unread = !report.configured && report.joined === true;', script)
+        self.assertIn('const alone = !unread && (', script)
+        self.assertIn('classList.toggle("is-unread", unread);', script)
+        self.assertLess(script.index('if (unread) throw'), script.index('"Updated "'))   # load() then says so.
 
     def test_the_way_to_settings_is_a_link_only_beside_the_chat_page(self):
         script = asset('status.js')

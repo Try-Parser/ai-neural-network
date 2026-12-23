@@ -101,7 +101,8 @@ def report(folder, now=None, live='counts'):
     config = _read_config(folder)
     path = folder / 'peer.sqlite3'
     if config is None or not path.is_file():
-        return {'configured': False}
+        joined = (folder / identity.NODE_CRT).is_file()   # In a network, but its state cannot be read: never "not joined".
+        return {'configured': False, **({'joined': True} if joined else {})}
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)) as db:
         db.row_factory = sqlite3.Row
         return _report(db, folder, config, now, live)
@@ -174,7 +175,8 @@ def _report(db, folder, config, now, live='counts'):
 def as_text(report):
     """The report as plain terminal text (the default of `status`)."""
     if not report.get('configured'):
-        return 'No peer node here yet: run init.'
+        return ('This machine is in a network, but its config.json or peer.sqlite3 is missing or cannot be read.'
+                if report.get('joined') else 'No peer node here yet: run init.')
     machine, waiting = report['machine'], report['waiting']
     terms = machine['forbiddenTerms']
     lines = ['Machine %s  sharing: %s  listener: %s' % (machine['name'] or 'not joined', (machine['mode'] + ' at '

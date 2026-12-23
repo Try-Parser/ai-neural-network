@@ -210,10 +210,12 @@
   }
 
   function render(report) {
-    const alone = !report.configured || !report.machine.joined;   // In no network: what to do, no figures.
+    const unread = !report.configured && report.joined === true;   // In a network, but its files cannot be read.
+    const alone = !unread && (!report.configured || !report.machine.joined);   // In no network: what to do, no figures.
     document.querySelector("main").classList.toggle("is-alone", alone);
     $("net-alone").hidden = !alone;
-    document.querySelector("main").classList.remove("is-unread");
+    document.querySelector("main").classList.toggle("is-unread", unread);
+    if (unread) throw new Error("report not readable");   // load() says so.
     $("net-status").textContent = "Updated " + new Date().toLocaleTimeString() + ".";
     if (alone) return;
     machine(report);
